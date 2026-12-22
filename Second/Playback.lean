@@ -27,12 +27,10 @@ def part (name : String) (video : Scene n σ) : Timeline n σ :=
 def seq (a : Timeline n σ) (b : Timeline k τ) : Timeline (n+k) (σ × τ) :=
   ⟨a.video.seq b.video, a.chapters ++ b.chapters.map fun c => { c with first := n + c.first }⟩
 
-def select (showtime : Timeline n σ) (name : Option String) : Decode Chapter :=
-  match name with
-  | none => .ok ⟨"all", 0, n⟩
-  | some key => match showtime.chapters.find? (·.name == key) with
-    | some chapter => .ok chapter
-    | none => .error s!"unknown part '{key}', see --list"
+def all (_ : Timeline n σ) : Chapter := ⟨"all", 0, n⟩
+
+def find? (timeline : Timeline n σ) (name : String) : Option Chapter :=
+  timeline.chapters.find? (·.name == name)
 
 /-- The visual state starts fresh at chapter boundaries. The song uses
     absolute time, so a chapter sounds the same when played on its own. -/

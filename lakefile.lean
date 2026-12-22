@@ -4,23 +4,43 @@ open System Lake DSL
 package second where
   version := v!"0.1.0"
 
--- include_str accepts UTF-8. Encode each byte as one nonzero scalar,
--- including embedded NULs, and keep the encoder out of the player.
-target packedAssets pkg : Array FilePath := do
+lean_lib Second
+
+-- include_str reads UTF-8. Preserve each input byte as one Unicode scalar.
+target sourceBytes pkg : Array FilePath := do
+  let dir := pkg.buildDir / "sourceBytes"
   let names : Array FilePath := #[
     "SRTITLE.UP", "PIC.UH", "TUNNEL.DAT", "SINIT.DAT", "LENS.EXB", "LENS.EXP", "MUSIC1.S3M"]
-  let dir := pkg.buildDir / "assets"
   let jobs ← names.mapM fun name => do
     let input ← inputBinFile (pkg.dir / "assets" / name)
     buildFileAfterDep (dir / name) input fun file => do
       let data ← IO.FS.readBinFile file
-      let encoded := data.data.foldl (fun (s : String) b => s.push (Char.ofNat (b.toNat + 1))) ""
+      let packed := data.data.foldl (fun (s : String) b => s.push (Char.ofNat (32 + b.toNat))) ""
       IO.FS.createDirAll dir
-      IO.FS.writeFile (dir / name) encoded
+      IO.FS.writeFile (dir / name) packed
   return Job.collectArray jobs
 
-lean_lib Second where
-  needs := #[packedAssets]
+lean_lib AssetCompiler where
+  globs := #[.submodules `AssetCompiler]
+  needs := #[sourceBytes]
+
+lean_exe assetc where
+  root := `CompileAssets
+
+-- The compiler contains the certified inputs. Only the resulting pictures,
+-- motion tables and score are linked into the player.
+target compiledAssets pkg : FilePath := do
+  let compiler ← assetc.fetch
+  let dir := pkg.buildDir / "generated"
+  let out := dir / "ShowAssets.lean"
+  buildFileAfterDep out compiler fun exe => do
+    IO.FS.createDirAll dir
+    let contents ← IO.Process.run { cmd := exe.toString }
+    IO.FS.writeFile out contents
+
+lean_lib ShowAssets where
+  srcDir := ".lake/build/generated"
+  needs := #[compiledAssets]
 
 private def sdlFlags (options : Array String) : IO (Array String) := do
   let flags ← IO.Process.run { cmd := "pkg-config", args := options.push "sdl2" }

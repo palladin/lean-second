@@ -1,15 +1,11 @@
 import Second.Demo
 import Second.Headless
+import AssetCompiler.Inputs
 
 open Second
 
 private def expect (ok : Bool) (what : String) : IO Unit := do
   unless ok do throw (IO.userError what)
-
-private def rejects (result : Decode α) (what : String) : IO Unit :=
-  match result with
-  | .error _ => pure ()
-  | .ok _ => throw (IO.userError s!"unexpectedly accepted {what}")
 
 private def position : Pixel := .literal 688128
 private def half : Coefficient := .literal 8192
@@ -72,13 +68,13 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #guard_msgs (drop info) in
 #check_failure Tunnel.scene Embedded.path (Embedded.tunnel.slice 0 35327)
 #guard_msgs (drop info) in
-#check_failure Zoom.decode Embedded.lens Embedded.path
+#check_failure (fun (p : Pixels 256 256) => Zoom.Portrait.ofTrack p Embedded.title.palette Embedded.path)
 #guard_msgs (drop info) in
 #check_failure Embedded.tunnel.word 35327
 #guard_msgs (drop info) in
 #check_failure (fun (clip : Audio.Clip 1) (start : Fin 2) => { clip with repeatFrom := some start })
 #guard_msgs (drop info) in
-#check_failure (fun (clip : Audio.Clip 1) => { clip with pcm := Embedded.music })
+#check_failure (fun (clip : Audio.Clip 1) => { clip with pcm := Embedded.tunnel })
 
 private def arithmetic : IO Unit := do
   let product : Fixed .pixel 30 Int64 := position.scale half
@@ -152,22 +148,52 @@ private def fullVolume : IO Unit := do
   check 0 255 (.ofScaled 128) (-16448) 16192
   check 0 255 (.ofScaled 0) 0 0
 
-private def assetTests : IO Unit := do
-  let title := Embedded.title.data
-  let music := Embedded.music.data
-  rejects (Logo.decode (title.extract 0 (title.size - 1))) "truncated logo"
-  rejects (Logo.decode (title.extract 0 784 ++ ByteArray.mk #[1, 0, 0xff])) "unfinished RLE run"
-  rejects (Logo.decode (title.set! 16 64)) "invalid six-bit palette"
-  rejects (Audio.Song.decode (music.extract 0 128)) "truncated music tables"
-  rejects (Audio.Song.decode (music.set! 96 77)) "out-of-range pattern"
-  let first ← IO.ofExcept (region music 196 2)
-  rejects (Audio.Song.decode (music.set! (first.word 0 * 16) 0)) "reference to empty instrument"
-  -- Empty the loop of the second instrument without changing the shipped asset.
-  let table ← IO.ofExcept (region music (96 + 100) 4)
-  let loopEnd := table.word 2 * 16 + 24
-  let broken := music.extract 0 loopEnd ++ ByteArray.mk #[0,0,0,0] ++
-    music.extract (loopEnd+4) music.size
-  rejects (Audio.Song.decode broken) "zero-length sample loop"
+namespace AssetTests
+open AssetCompiler
+
+-- Mutate a single byte while retaining the length proof.
+private def edit (b : Bytes n) (i : Fin n) (v : UInt8) : Bytes n :=
+  have size : b.data.data.size = n := b.size_eq
+  ⟨⟨b.data.data.set i.val v (by omega)⟩,
+    by change (Array.set _ _ _ _).size = n; rw [Array.size_set]; exact size⟩
+
+#guard_msgs (drop info) in
+#check_failure (⟨edit Source.track 2 0, by native_decide⟩ : LensTrack)
+#guard_msgs (drop info) in
+#check_failure (Source.track.slice 0 18863 : Bytes (4 + 2*1430 + 8*2000))
+#guard_msgs (drop info) in
+#check_failure (⟨edit Source.image 4 0, by native_decide, by native_decide⟩ : Portrait)
+#guard_msgs (drop info) in
+#check_failure (Source.music.slice 0 128 : Tracker.File)
+
+example : ¬ SixBit ((edit Source.image 16 64).slice 16 768) := by native_decide
+example : ¬ SixBit ((edit Source.title 16 64).slice 16 768) := by native_decide
+example : ¬ Raster.Valid (Source.title.data.extract 0 44574) := by native_decide
+example : ¬ Raster.Valid (Source.title.data.push 0) := by native_decide
+example : ¬ Raster.Complete ⟨#[(320,0)], some 127⟩ := by native_decide
+example : ¬ Raster.Complete ⟨#[(320,0),(0,1)], none⟩ := by native_decide
+example : ¬ Raster.Complete ⟨#[(321,0)], none⟩ := by native_decide
+
+private def bank := score.source.bank
+private def looped := score.source.layout.instrument 1
+private def emptyLoop :=
+  ([24, 25, 26, 27] : List (Fin 80)).foldl (fun h i => edit h i 0) looped
+
+example : ¬ Tracker.ValidOrders (edit Source.music 96 77) := by native_decide
+example : ¬ Tracker.Instrument.Valid (edit looped 28 65) := by native_decide
+example : ¬ Tracker.Instrument.Valid emptyLoop := by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, instrument := 1 } (bank.set 0 none) :=
+  by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, instrument := 55 } bank := by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, volume := some 65 } bank := by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, note := 12 } bank := by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, command := 1, argument := 4 } bank :=
+  by native_decide
+
+-- A note flag with no following key or instrument leaves a partial packet.
+example : (Tracker.unpack ⟨#[0x20 ^^^ 0x0a]⟩).complete = false := by native_decide
+
+end AssetTests
 
 private def visuals (s : Show) : IO Unit := do
   expect (Trig.oscillate (.ofSteps 256) 256 == 256 && Trig.oscillate (.ofSteps (-256)) 256 == -256 &&
@@ -212,10 +238,10 @@ private def visuals (s : Show) : IO Unit := do
 
 private def playback (s : Show) : IO Unit := do
   let timeline := s.timeline
-  let all ← IO.ofExcept (timeline.select none)
+  let all := timeline.all
   expect (all.ticks == 6615 && s.song.rows.size == 1636 &&
           s.song.duration == timeline.samples + 27) "cut duration"
-  rejects (timeline.select (some "missing")) "unknown chapter"
+  expect (timeline.find? "missing").isNone "unknown chapter"
   let report := Headless.run true (timeline.play s.song all)
   expect (report.frames == all.ticks && report.samples == sampleAt all.ticks) "sample accounting"
   expect (report.peak > 4000 && report.peak < 32767) "signal level"
@@ -238,7 +264,6 @@ def main : IO Unit := do
   arithmetic
   intervals
   fullVolume
-  assetTests
   visuals demo
   playback demo
   IO.println "All tests passed."

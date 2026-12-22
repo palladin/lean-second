@@ -5,17 +5,10 @@ public section
 
 namespace Second
 
-abbrev Decode := Except String
-
 /-- A validated region. All offsets are relative to the beginning of the region. -/
 structure Bytes (n : Nat) where
   data : ByteArray
   size_eq : data.size = n
-
-def region (data : ByteArray) (offset n : Nat) : Decode (Bytes n) :=
-  let chunk := data.extract offset (offset + n)
-  if h : chunk.size = n then .ok ⟨chunk, h⟩
-  else .error s!"need {n} bytes at offset {offset}, file size is {data.size}"
 
 namespace Bytes
 

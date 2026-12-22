@@ -35,6 +35,12 @@ private def parse (opts : Options) : List String → Except String Options
   | "--wav" :: path :: rest => parse { opts with check := true, wave := some path } rest
   | bad :: _ => .error s!"unknown or incomplete argument '{bad}'\n{usage}"
 
+private def select (timeline : Timeline n σ) : Option String → Except String Chapter
+  | none => .ok timeline.all
+  | some name => match timeline.find? name with
+    | some chapter => .ok chapter
+    | none => .error s!"unknown part '{name}', see --list"
+
 def main (args : List String) : IO Unit := do
   if args.contains "--help" then return ← IO.println usage
   let opts ← IO.ofExcept (parse {} args)
@@ -43,7 +49,7 @@ def main (args : List String) : IO Unit := do
     for part in timeline.chapters do
       IO.println s!"{part.name}\t{part.ticks} ticks\tstarts at {part.first}"
     return
-  let chapter ← IO.ofExcept (timeline.select opts.part)
+  let chapter ← IO.ofExcept (select timeline opts.part)
   let limit := opts.ticks.getD chapter.ticks
   if opts.check then
     let report := Headless.run opts.wave.isSome (timeline.play demo.song chapter limit)

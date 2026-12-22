@@ -1,4 +1,4 @@
-import Second.Asset
+import Second.Bytes
 import Second.Scene
 
 namespace Second.Zoom
@@ -15,20 +15,13 @@ private structure Pose where
   dx : Delta
   dy : Delta
 
-private def portrait (source : Bytes 64000) : Texture :=
-  Vector.ofFn fun i =>
-    let x := i.val % 256 + 32
-    let row := i.val / 256 * 10 / 11 - 18
-    let y : Fin 200 := if h : row < 200 then ⟨row, h⟩ else 0
-    source.get ⟨y.val*320 + x, by omega⟩
-
 private def quarterTurn (src : Texture) : Texture :=
   Vector.ofFn fun i =>
     let x := i.val % 256
     let y := i.val / 256
     Pixels.atXY src ⟨y, by omega⟩ ⟨255 - x, by omega⟩
 
-private def pose (path : Bytes 16000) (t : Fin 2000) : Pose :=
+private def pose (path : Bytes (2000 * 8)) (t : Fin 2000) : Pose :=
   let word (i : Fin 4) := (path.word (t.val*8 + i.val*2)).toUInt16.toInt16
   let pos i : Position := ((BoundedFixed.ofInt16 (f := 0) (word i)).up 16).widen (-(2^31)) (2^31)
   let delta i : Delta := ((BoundedFixed.ofInt16 (f := 10) (word i)).up 16).widen (-(2^21)) (2^21)
@@ -71,15 +64,10 @@ structure Portrait where
   private palette : Palette
   private motion : Vector Pose 2000
 
-def decode (image : Bytes (16 + 768 + 320*200)) (track : Bytes (4 + 2*1430 + 8*2000)) :
-    Decode Portrait := do
-  unless image.word 0 == 0x6855 && image.word 4 == 320 && image.word 6 == 200 do
-    throw "invalid portrait"
-  unless track.word 2 == 1430 do throw "invalid lens track"
-  let palette ← (image.slice 16 768).palette
-  let texture := portrait (image.slice 784 64000)
-  let path := track.slice (4 + 2*1430) (8*2000)
-  return ⟨texture, palette, Vector.ofFn (pose path)⟩
+/-- Every frame has exactly four signed words in the headerless motion table. -/
+def Portrait.ofTrack (texture : Pixels 256 256) (palette : Palette) (track : Bytes (2000 * 8)) :
+    Portrait :=
+  ⟨texture, palette, Vector.ofFn (pose track)⟩
 
 /-- The rotating finale of LNSZOOM. The presenter doubles both axes. -/
 def scene (p : Portrait) : Scene 2000 Unit :=
