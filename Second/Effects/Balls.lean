@@ -191,4 +191,9 @@ private def draw (tick : Fin 2580) (state : State) : Frame × State :=
 def scene : Scene 2580 State :=
   ⟨{ cloud := .replicate _ {} }, draw⟩
 
+/-- The water cue arrives as soon as the white flash has faded to black. -/
+def complete : Scene 2572 State where
+  start := scene.start
+  step t := scene.step (t.castLE (by decide))
+
 end Second.Balls

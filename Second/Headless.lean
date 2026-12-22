@@ -1,36 +1,57 @@
-import Second.Playback
+import Second.Program
 
 namespace Second.Headless
 
-structure Report where
-  frames : Nat := 0
-  samples : Nat := 0
-  last : Option Frame := none
-  audio : Option ByteArray := none
-  peak : Nat := 0
+/-- Enabling capture guarantees a complete PCM buffer. Passing false stores no samples. -/
+def Recording (capture : Bool) (samples : Nat) : Type :=
+  match capture with
+  | true => Bytes (samples * 4)
+  | false => Unit
 
-/-- An interpreter with no clock, device or filesystem. Audio storage is opt-in. -/
-instance : MonadDemo (StateM Report) where
-  present _ frame audio := do
-    let mut peak := (← get).peak
+structure Report (capture : Bool) (first now : Nat) extends Progress first now where
+  last : Option Frame
+  audio : Recording capture samples
+  peak : Nat
+
+def Report.pcm (r : Report capture first stop) (enabled : capture = true := by rfl) :
+    Bytes (r.samples * 4) := by
+  subst capture
+  exact r.audio
+
+private def empty (capture : Bool) : Recording capture 0 :=
+  match capture with
+  | true => (⟨.empty, rfl⟩ : Bytes 0)
+  | false => ()
+
+private def append (prior : Bytes (n * 4)) (block : Block tick) : Bytes ((n + block.size) * 4) :=
+  let pcm := block.pcm
+  ⟨prior.data ++ pcm.data, by rw [ByteArray.size_append, prior.size_eq, pcm.size_eq, Nat.add_mul]; rfl⟩
+
+private def record (capture : Bool) (prior : Recording capture n) (block : Block tick) :
+    Recording capture (n + block.size) := by
+  cases capture
+  · exact ()
+  · exact append (n := n) prior block
+
+/-- The capture length tracks the same progress as the video, including
+    for excerpts whose first sample is in the middle of a tracker row. -/
+private def collect (capture : Bool) : Interpreter Id (Report capture first) where
+  present report frame audio := do
+    let mut peak := report.peak
     for s in audio.toArray do
       peak := max peak (max s.left.toInt.natAbs s.right.toInt.natAbs)
-    modify fun report =>
-      { frames := report.frames + 1
-        samples := report.samples + audio.size
-        last := some frame
-        audio := report.audio.map (· ++ pcmBytes audio)
-        peak }
-    return true
+    return ⟨report.toProgress.advance audio, some frame, record capture report.audio audio, peak⟩
 
-def run (capture : Bool) (program : StateM Report Unit) : Report :=
-  let initial : Report := { audio := if capture then some .empty else none }
-  (program.run initial).2
+def run (capture : Bool) (program : Program Unit first stop) : Report capture first stop :=
+  let initial : Report capture first first :=
+    ⟨Progress.start first, none, empty capture, 0⟩
+  (program.run (collect capture) initial).2
 
 def ppm (f : Frame) : ByteArray :=
   s!"P6\n{f.width} {f.height}\n255\n".toUTF8 ++ f.rgb
 
-def wav (pcm : ByteArray) : ByteArray :=
+def wav (recording : Bytes (samples * 4)) : ByteArray :=
+  let pcm := recording.data
   let word (n : Nat) := ByteArray.mk #[n.toUInt8, (n / 256).toUInt8]
   let dword (n : Nat) := word n ++ word (n / 65536)
   "RIFF".toUTF8 ++ dword (pcm.size + 36) ++ "WAVEfmt ".toUTF8 ++ dword 16 ++

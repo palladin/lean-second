@@ -68,7 +68,7 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #guard_msgs (drop info) in
 #check_failure Tunnel.scene Embedded.path (Embedded.tunnel.slice 0 35327)
 #guard_msgs (drop info) in
-#check_failure (fun (p : Pixels 256 256) => Zoom.Portrait.ofTrack p Embedded.title.palette Embedded.path)
+#check_failure Zoom.Portrait.ofTrack Embedded.portrait.page Embedded.title.palette Embedded.path
 #guard_msgs (drop info) in
 #check_failure Embedded.tunnel.word 35327
 #guard_msgs (drop info) in
@@ -135,18 +135,29 @@ private def fullVolume : IO Unit := do
     let pcm : Bytes 1 := ⟨ByteArray.mk #[byte], rfl⟩
     { sample := some ⟨1, ⟨pcm, some 0, 64, ⟨8363, by decide⟩, by decide⟩⟩, volume := 64
       cursor := .literal (2^72 + 32768), stride := .ofScaled (3*65536) (by decide) (by decide) }
-  let render (l r : UInt8) (fade : Audio.Fade) :=
+  let render (l r : UInt8) (fade : Audio.Fade) (dma : Bool) :=
     let voices := Vector.ofFn fun i : Fin 8 => voice (if i.val % 2 == 0 then l else r)
     let player : Audio.Player := { voices, remaining := samplesIn 0 }
-    player.render ⟨#v[], ⟨3, by decide⟩, ⟨130, by decide⟩⟩ 0 fade
+    let silent := Audio.Song.ofRows #v[] ⟨3, by decide⟩ ⟨130, by decide⟩ 0 (by native_decide)
+    player.render (if dma then silent.onDMA {} else silent) 0 fade
   let check (l r : UInt8) (fade : Audio.Fade) (left right : Int16) := do
-    let (audio, next) := render l r fade
+    let (audio, next) := render l r fade false
     expect (audio.toArray.all fun s => s.left == left && s.right == right) "full-volume panning"
     expect (next.voices[0].cursor.split == (3, 32768)) "loop preserves sub-sample phase"
   check 0 0 (.ofScaled 128) (-32768) (-32768)
   check 255 255 (.ofScaled 128) 32512 32512
   check 0 255 (.ofScaled 128) (-16448) 16192
   check 0 255 (.ofScaled 0) 0 0
+  let (loud, next) := render 0 255 (.ofScaled 128) true
+  expect (loud.toArray.all fun s => s.left == 32512 && s.right == -32768)
+    "DMA lane order and eight-bit saturation"
+  expect (next.phase.val == 109221 * samplesIn 0 % 262144) "20 to 48 kHz resampling phase"
+  let (quiet, _) := render 0 255 (.ofScaled 0) true
+  expect (quiet.toArray.all (· == ⟨0,0⟩)) "zero master volume"
+  let ramp : Vector Stereo 4 := #v[⟨-120,120⟩,⟨0,0⟩,⟨120,-120⟩,⟨240,-240⟩]
+  let resampled := Audio.Mixer.resample 5 0 ramp
+  expect (resampled.toArray.map Stereo.left == #[-120,-71,-21,29,79] &&
+          resampled.toArray.map Stereo.right == #[120,70,20,-30,-80]) "fractional stereo ramp"
 
 namespace AssetTests
 open AssetCompiler
@@ -162,11 +173,17 @@ private def edit (b : Bytes n) (i : Fin n) (v : UInt8) : Bytes n :=
 #guard_msgs (drop info) in
 #check_failure (Source.track.slice 0 18863 : Bytes (4 + 2*1430 + 8*2000))
 #guard_msgs (drop info) in
-#check_failure (⟨edit Source.image 4 0, by native_decide, by native_decide⟩ : Portrait)
+#check_failure (⟨edit Source.platform 4 0, by native_decide, by native_decide⟩ : Bitmap)
 #guard_msgs (drop info) in
-#check_failure (Source.music.slice 0 128 : Tracker.File)
+#check_failure (Source.music.slice 0 128 : Tracker.File Tracker.main)
 
-example : ¬ SixBit ((edit Source.image 16 64).slice 16 768) := by native_decide
+example : ¬ SixBit ((edit Source.platform 16 64).slice 16 768) := by native_decide
+-- Reject a bad IFF extent, width, compression method, first run and palette bank.
+example : (PBM.decode (edit Source.image 7 0)).isNone := by native_decide
+example : (PBM.decode (edit Source.image 21 0)).isNone := by native_decide
+example : (PBM.decode (edit Source.image 30 0)).isNone := by native_decide
+example : (PBM.decode (edit Source.image 3106 130)).isNone := by native_decide
+example : (PBM.decode (edit Source.image 3107 64)).isNone := by native_decide
 example : ¬ SixBit ((edit Source.title 16 64).slice 16 768) := by native_decide
 example : ¬ Raster.Valid (Source.title.data.extract 0 44574) := by native_decide
 example : ¬ Raster.Valid (Source.title.data.push 0) := by native_decide
@@ -175,27 +192,56 @@ example : ¬ Raster.Complete ⟨#[(320,0),(0,1)], none⟩ := by native_decide
 example : ¬ Raster.Complete ⟨#[(321,0)], none⟩ := by native_decide
 
 private def bank := score.source.bank
-private def looped := score.source.layout.instrument 1
+private def looped := score.source.layout.instrument ⟨1,by decide⟩
 private def emptyLoop :=
   ([24, 25, 26, 27] : List (Fin 80)).foldl (fun h i => edit h i 0) looped
 
-example : ¬ Tracker.ValidOrders (edit Source.music 96 77) := by native_decide
-example : ¬ Tracker.Instrument.Valid (edit looped 28 65) := by native_decide
-example : ¬ Tracker.Instrument.Valid emptyLoop := by native_decide
+example : ¬ Tracker.ValidOrders Tracker.main (edit Source.music ⟨96,by decide⟩ 77) := by native_decide
+example : ¬ Tracker.Instrument.Valid 600860 (edit looped 28 65) := by native_decide
+example : ¬ Tracker.Instrument.Valid 600860 emptyLoop := by native_decide
 example : ¬ Tracker.Event.Valid { channel := 0, instrument := 1 } (bank.set 0 none) :=
   by native_decide
 example : ¬ Tracker.Event.Valid { channel := 0, instrument := 55 } bank := by native_decide
 example : ¬ Tracker.Event.Valid { channel := 0, volume := some 65 } bank := by native_decide
 example : ¬ Tracker.Event.Valid { channel := 0, note := 12 } bank := by native_decide
-example : ¬ Tracker.Event.Valid { channel := 0, command := 1, argument := 4 } bank :=
+example : ¬ Tracker.Event.Valid { channel := 0, command := 1, argument := 0 } bank :=
   by native_decide
+
+-- The first module has a smaller bank and its own order table and extents.
+example : ¬ Tracker.ValidOrders Tracker.intro (edit Source.prelude ⟨96,by decide⟩ 77) :=
+  by native_decide
+example : ¬ Tracker.Event.Valid { channel := 0, instrument := 45 } introduction.source.bank :=
+  by native_decide
+#guard_msgs (drop info) in
+#check_failure (Source.prelude : Tracker.File Tracker.main)
+#guard_msgs (drop info) in
+#check_failure Flight.Decode.model (edit Source.model1 36 0)
+#guard_msgs (drop info) in
+#check_failure Pam.prepare (edit Source.packets 0 0) Embedded.fire
+#guard_msgs (drop info) in
+#check_failure Flight.Decode.prepare .landing Prologue.hangar.models
+  (edit Source.objects 786 4) Source.scenes Source.flight
+#guard_msgs (drop info) in
+#check_failure Flight.Decode.prepare .landing Prologue.hangar.models
+  Source.objects Source.scenes (edit Source.flight 16080 0)
+#guard_msgs (drop info) in
+#check_failure Flight.Decode.prepare .city City.flight.models
+  Media.city Media.directory (edit Media.motion 77068 0)
+#guard_msgs (drop info) in
+#check_failure Flight.Decode.prepare .city City.flight.models
+  (edit Media.city 786 43) Media.directory Media.motion
+#guard_msgs (drop info) in
+#check_failure Data.regions 426384 (edit Media.cards 0 0)
+#guard_msgs (drop info) in
+#check_failure Data.regions 223376 (Media.cube.slice 0 22712)
 
 -- A note flag with no following key or instrument leaves a partial packet.
 example : (Tracker.unpack ⟨#[0x20 ^^^ 0x0a]⟩).complete = false := by native_decide
 
 end AssetTests
 
-private def visuals (s : Show) : IO Unit := do
+private def checkVisuals : IO Unit := do
+  let s := Second.visuals
   expect (Trig.oscillate (.ofSteps 256) 256 == 256 && Trig.oscillate (.ofSteps (-256)) 256 == -256 &&
           (Trig.cos (.ofSteps 512)).toInt16 == .literal (-256))
     "Q8 quarter turns"
@@ -203,7 +249,7 @@ private def visuals (s : Show) : IO Unit := do
   let marked := Pixels.plot plane 1 2 17
   expect (Pixels.atXY marked 1 2 == 17 && Pixels.plot marked (-1) 1 99 == marked)
     "signed pixel clipping"
-  let t := s.timeline
+  let t := shortDemo.timeline
   let first := (t.video.step 0 t.video.start).1
   expect (first.palette.toArray.all (· == Color.white)) "opening flash"
   let (tunnel, _) := t.video.step 534 t.video.start
@@ -214,7 +260,19 @@ private def visuals (s : Show) : IO Unit := do
   let (ring, _) := s.tunnel.step 20 trail
   expect (dark.pixels.toArray.all (· == 0) &&
           (ring.pixels.toArray.filter (· == 126)).size == 64) "first visible tunnel ring"
-  let zoom := (s.zoom.step 37 ()).1
+  let face := Lens.scene s.portrait
+  let still := (face.step 250 ()).1
+  expect (still.pixels.toArray == AssetCompiler.portrait.pixels.toArray) "artist portrait on screen"
+  -- The development EXB file has the same palette but lacks the forehead star.
+  let atPoint := Pixels.atXY s.portrait.page
+  expect (atPoint 166 49 == 9 && atPoint 145 62 == 11 && atPoint 185 62 == 12 &&
+          atPoint 153 80 == 15 && atPoint 177 80 == 15) "retail pentagram"
+  let lensFrame (t : Fin 3185) := (face.step t ()).1
+  expect ((lensFrame 1184).rgb == still.rgb && (lensFrame 1185).rgb.data.all (· == 0) &&
+          (lensFrame 1186).rgb.data.all (· == 255) && (lensFrame 1188).palette[0] == Color.gray 60)
+    "portrait hold, blank retrace and rotation flash"
+  let zoom := ((Zoom.scene s.portrait).step 37 ()).1
+  expect (zoom.rgb == (face.step (1185+37) ()).1.rgb) "short and full zoom share the portrait"
   expect (zoom.width == 160 && zoom.height == 100 && zoom.rgb.size == 48000)
     "native zoom raster"
   let mut particles := Balls.scene.start
@@ -236,34 +294,312 @@ private def visuals (s : Show) : IO Unit := do
   let last := (t.video.step 6614 t.video.start).1
   expect (last.palette.toArray.all (· == Color.black)) "final fade"
 
-private def playback (s : Show) : IO Unit := do
+  let moving {n : Nat} {σ : Type} (scene : Scene n σ) (a b : Fin n) (label : String) := do
+    let x := (scene.step a scene.start).1.rgb
+    let y := (scene.step b scene.start).1.rgb
+    expect (x != y && x.data.any (· != 0) && y.data.any (· != 0)) label
+  let motion {n : Nat} {σ : Type} (scene : Scene n σ) (a b : Fin n) (label : String)
+      (check : Frame → Bool := fun _ => true) := do
+    let mut state := scene.start
+    let mut previous := ByteArray.empty
+    for h : i in [:b.val+1] do
+      have : i < b.val+1 := h.upper
+      let (frame, next) := scene.step ⟨i, by omega⟩ state
+      if i == a.val then previous := frame.rgb
+      if i == b.val then
+        let now := frame.rgb
+        expect (previous != now && previous.data.any (· != 0) && now.data.any (· != 0)) label
+        expect (check frame) label
+      state := next
+  let wipe := (s.glenz.step 480 s.glenz.start).1
+  expect (wipe.palette[255] == Color.black && wipe.pixels.toArray[0]? == some 255)
+    "black edges on the title wipe"
+  motion s.glenz 1220 2107 "both glass solids overlap" fun f =>
+    f.pixels.toArray.any fun p => p ≥ 16 && p%16 != 0
+  let rings (t : Fin 4006) := (s.techno.step t s.techno.start).1.palette
+  expect ((rings 191).toArray.all (· == Color.white)) "rings fade to white"
+  expect (rings 277 == rings 286 && rings 286 != rings 287) "palette follows the pan"
+  moving s.techno 327 1000 "EGA interference"
+  motion s.techno 1733 2890 "rotating bars"
+  moving s.techno 3500 3700 "troll enters"
+  motion s.panic 0 3 "CRT collapse"
+  moving Scroll.forest 420 1310 "mountain text projection"
+  moving Scroll.water 950 1500 "water text projection"
+  moving face 18 814 "wipe and refracting lens"
+  moving s.plasma 342 1181 "plasma palette change"
+  moving s.plasma 2800 4130 "texture mapped cube"
+  let cube := (s.plasma.step 3090 s.plasma.start).1
+  let row (y : Nat) := cube.pixels.toArray.extract (320*y) (320*(y+1))
+  expect (cube.height == 400 && (List.range 133).all (fun n =>
+    row (3*n) == row (3*n+1) && row (3*n) == row (3*n+2))) "three scanlines per cube row"
+  moving s.ice 97 655 "spring deformation"
+  motion Terrain.scene 260 780 "wave field"
+  let waves := Timeline.part "sinfld" Terrain.scene
+  let (page, s₁) := waves.video.step 500 (waves.stateAt 500)
+  let (held, s₂) := waves.video.step 501 s₁
+  let (last, s₃) := waves.video.step 502 s₂
+  let (next, _) := waves.video.step 503 s₃
+  expect (page.pixels.toArray == held.pixels.toArray && held.pixels.toArray == last.pixels.toArray &&
+          last.pixels.toArray != next.pixels.toArray) "three refreshes per terrain page"
+  moving s.city 1460 3770 "city and 3D lettering"
+  moving (City.closing s.logo) 138 581 "closing logo"
+  moving Credits.credits 154 5360 "credit cards"
+  moving Credits.roll 540 11202 "end scroll"
+
+-- A coincident sample count does not make two audio blocks interchangeable.
+example : samplesIn 1 = samplesIn 2 := by decide
+#guard_msgs (drop info) in
+#check_failure (fun (b : Block 1) => (b : Block 2))
+#guard_msgs (drop info) in
+#check_failure (fun (m : Geometry.Matrix .world .camera 9) (x : Geometry.Vec .model) => m.apply x)
+#guard_msgs (drop info) in
+#check_failure (fun (f : Geometry.Face 15) => (f : Geometry.Face 14))
+#guard_msgs (drop info) in
+#check_failure (⟨"late", 7, 4, by decide⟩ : Chapter 10)
+#guard_msgs (drop info) in
+#check_failure (fun (a : Partition 10 0 4) (b : Partition 10 5 10) => a.seq b)
+#guard_msgs (drop info) in
+#check_failure (fun (a : Partition 10 0 4) (b : Partition 10 3 10) => a.seq b)
+#guard_msgs (drop info) in
+#check_failure (fun (p : Program Unit 1 4) (q : Program Unit 5 7) => p.bind fun _ => q)
+#guard_msgs (drop info) in
+#check_failure (fun (p : Program Unit 1 4) (q : Program Unit 3 7) => p.bind fun _ => q)
+#guard_msgs (drop info) in
+#check_failure (fun (s : Show 100 Unit) (c : Chapter 101) => s.play c)
+#guard_msgs (drop info) in
+#check_failure (fun (t : Timeline 32000 Unit) => Show.mk t (.cue 0 32000 Embedded.song))
+#guard_msgs (drop info) in
+#check_failure (fun (m : Bytes 8001) => Techno.scene Embedded.rings m Embedded.troll)
+#guard_msgs (drop info) in
+#check_failure (fun (b : Bytes 8192) => Plasma.wave b)
+#guard_msgs (drop info) in
+#check_failure (fun (r : Headless.Report false 0 7) => r.pcm)
+#guard_msgs (drop info) in
+#check_failure (fun (p : Playhead Nat) => p.wrapLoop (⟨5, by decide⟩ : Fin 5))
+
+-- A transition may change module, tempo and bank but never skip or repeat a tick.
+#guard_msgs (drop info) in
+#check_failure (fun (x : Audio.Score 0 7648) (y : Audio.Score 7649 69005) => x.seq y)
+#guard_msgs (drop info) in
+#check_failure (fun (x : Audio.Score 0 7648) (y : Audio.Score 7647 69005) => x.seq y)
+#guard_msgs (drop info) in
+#check_failure (fun (t : Timeline 69004 Unit) => Show.mk t Soundtrack.full)
+#guard_msgs (drop info) in
+#check_failure Audio.Score.cue 0 7648 Soundtrack.intro (sampleAt 2000)
+#guard_msgs (drop info) in
+#check_failure Audio.Score.cue 90 89 Embedded.song
+
+private def effects : IO Unit := do
+  let frame : Frame := ⟨1, 1, #v[0], .replicate _ .black⟩
+  let silent (t : Nat) : Block t := ⟨.replicate _ ⟨0,0⟩⟩
+  let p := (Program.present frame (silent 1)).bind fun _ => Program.present frame (silent 2)
+  let result := Headless.run true p
+  expect (result.frames == 2 && result.samples == samplesBetween 1 3) "indexed presentation"
+  let stop : Interpreter Option (Progress 1) := {
+    present := fun clock _ block =>
+      if clock.frames == 1 then none else some (clock.advance block) }
+  expect (p.run stop (.start 1)).isNone "cancelled playback must not count as completion"
+  let empty := Headless.run true (Program.pure () : Program Unit 7 7)
+  expect (empty.frames == 0 && empty.samples == 0 && empty.last.isNone) "empty interval"
+  let head : Playhead Nat := .literal (42*65536 + 19)
+  let looped := head.wrapLoop (3 : Fin 8)
+  expect (looped.val.split == (7,19)) "loop with a nonzero start and fractional position"
+
+private def tracker : IO Unit := do
+  let song := Embedded.song
+  expect (song.rows.size == 5220 && song.ticks == 21052) "tracker schedule"
+  let beat (i : Fin 21052) (row speed phase : Nat) := do
+    let b := song.beats.get i
+    expect (b.row.val == row && b.speed.val == speed && b.phase.val == phase) s!"beat {i.val}"
+  beat 6347 2115 3 2
+  beat 6348 2116 6 0
+  beat 7883 2371 6 5
+  beat 7884 2372 3 0
+  beat 10284 3172 6 0
+  beat 10667 3235 6 5
+  let note : Audio.Cell := { volume := some 34, effect := .delay 2 }
+  let v : Audio.Voice := { volume := 17, cursor := .literal 131072 }
+  expect ((v.advance note 0).volume == 17 && (v.advance note 1).volume == 17 &&
+          (v.advance note 2).volume == 34) "SD2 delayed note"
+  let q : Audio.Cell := { effect := .retrigger 3 }
+  let repeated := (List.range 3).foldl (fun w t => w.advance q t) v
+  expect (repeated.cursor == v.cursor && (repeated.advance q 3).cursor == .literal 0)
+    "Q03 retrigger"
+  let fast : Audio.Voice := { v with repeatAge := 4, cursor := .literal 131091 }
+  let quiet := fast.advance { effect := .retrigger 0x74 } 1
+  expect (quiet.volume == 8 && quiet.cursor.split == (0,19)) "Q74 volume and phase"
+  let combined := ({ v with vibrato := 129 } : Audio.Voice).advance
+    { effect := .vibratoSlide 1 } 1
+  expect (combined.phase == 8 && combined.volume == 16) "K01 vibrato with volume slide"
+  expect (song.boundary 4908 == shortDemo.timeline.samples + 27 &&
+          demo.timeline.samples == 47259652) "score coverage"
+
+private def introMusic : IO Unit := do
+  let intro := Soundtrack.intro
+  expect (intro.tempo.val == 120 && intro.speed.val == 6 &&
+    intro.rows.size == 996 && intro.ticks == 5976) "opening score"
+  expect (intro.boundary 0 == 307 && intro.boundary 1 == 1305 &&
+          intro.boundary 4506 == 4504707) "tracker events land on complete DMA cells"
+  let voice : Audio.Voice := { volume := 17, period := 1000 }
+  let down : Audio.Cell := { effect := .volumeSlide 0xf2 }
+  let up : Audio.Cell := { effect := .volumeSlide 0x2f }
+  expect ((voice.advance down 0).volume == 15 && (voice.advance down 1).volume == 17 &&
+          (voice.advance up 0).volume == 19 && (voice.advance up 1).volume == 17)
+    "fine volume slides"
+  let fine : Audio.Cell := { effect := .pitchSlide true 0xf1 }
+  let extra : Audio.Cell := { effect := .pitchSlide true 0xe3 }
+  expect ((voice.advance fine 0).period == 996 && (voice.advance extra 0).period == 997 &&
+          (voice.advance fine 1).period == 1000) "fine and extra-fine pitch slides"
+  let pause := Headless.run true (demo.play ⟨"restart",7648,4,by decide⟩)
+  expect (pause.samples == samplesBetween 7648 7652 && pause.pcm.data.data.all (· == 0)) "module restart silence"
+  -- Compare the score to direct module reads at independently chosen positions.
+  let check {n : Nat} (song : Audio.Song n) (t offset : Nat) (h : t+1 ≤ 69005) := do
+    let player := Audio.Player.seek song offset
+    let (block, _) := player.render song t
+    let result := Headless.run true (demo.play ⟨"cue",t,1,h⟩)
+    expect (result.peak > 0 && result.pcm.data == block.pcm.data) s!"module at tick {t}"
+  check intro 0 (5309) (by decide)
+  check intro 5539 (5309 + sampleAt 5539) (by decide)
+  check Soundtrack.mainTrack 8033 (5309 + sampleAt 8033) (by decide)
+
+private def prologue : IO Unit := do
+  let s := Second.visuals
+  let first := demo.timeline.chapters.take 5
+  expect (first.map Chapter.first == [0,5539,7094,7473,7648] &&
+          first.map Chapter.ticks == [5539,1555,379,175,3074]) "opening cues"
+  let frame (t : Fin 5539) := (s.landscape.step t ()).1
+  let title := frame 1300
+  expect (title.height == 400 && title.rgb.data.any (· > 220) &&
+          (frame 1000).palette.toArray.all (· == .black)) "title lettering and fade"
+  expect ((frame 2890).pixels.toArray == (frame 2898).pixels.toArray &&
+          (frame 2890).pixels.toArray != (frame 2899).pixels.toArray) "nine-tick pan"
+  expect ((frame 5537).height == 200 && (frame 5538).rgb == (s.approach.step 0 ()).1.rgb)
+    "landscape to landing palette"
+  expect (Landing.visible 0 == 0 && Landing.visible 11 == 11 &&
+          Landing.visible 504 == 504) "landing display cadence"
+  let pad := (s.approach.step 0 ()).1
+  let ship := (s.approach.step 1120 ()).1
+  let flyby := (s.approach.step 1334 ()).1
+  expect (ship.rgb != pad.rgb && flyby.rgb != pad.rgb && flyby.rgb != ship.rgb) "landing geometry"
+  let last := (s.approach.step 1554 ()).1
+  let before := (s.impact.step 195 s.impact.start).1
+  expect (last.rgb == pad.rgb && before.rgb == last.rgb) "PAM inherits the landing pad"
+  let mut pages := s.impact.start
+  for h : i in [:3] do
+    have : i < 3 := h.upper
+    let (image, next) := s.impact.step ⟨200+4*i,by omega⟩ pages
+    expect (next.2 == pages.1 && next.1 != pages.2 &&
+            image.pixels.toArray == next.1.toArray) "alternating explosion pages"
+    pages := next
+  expect ((s.impact.step 378 pages).1.palette.toArray.all fun c =>
+    c.r.val ≥ 62 && c.g.val ≥ 62 && c.b.val ≥ 62) "explosion flash"
+  let logo := (demo.timeline.video.step 7647 demo.timeline.video.start).1
+  let glenz := (demo.timeline.video.step 7648 demo.timeline.video.start).1
+  expect (logo.rgb == glenz.rgb) "title survives module switch"
+
+private def splice (s : Show n σ) (c : Chapter n) (cut : Nat) : IO Unit := do
+  let part := c.take (cut+45)
+  let start := s.play (part.take cut)
+  let rest := s.play (part.drop cut)
+  let joined := Headless.run true (start.bind fun _ => rest)
+  let continuous := Headless.run true (s.play part)
+  expect (joined.pcm.data == continuous.pcm.data) s!"audio splice in {c.name}"
+  expect (joined.last.map Frame.rgb == continuous.last.map Frame.rgb) s!"video splice in {c.name}"
+
+private def playback (s : Show n σ) (names : List String) (peak : Nat) : IO Unit := do
   let timeline := s.timeline
   let all := timeline.all
-  expect (all.ticks == 6615 && s.song.rows.size == 1636 &&
-          s.song.duration == timeline.samples + 27) "cut duration"
+  expect (timeline.chapters.map Chapter.name == names) "chapter order"
   expect (timeline.find? "missing").isNone "unknown chapter"
-  let report := Headless.run true (timeline.play s.song all)
-  expect (report.frames == all.ticks && report.samples == sampleAt all.ticks) "sample accounting"
-  expect (report.peak > 4000 && report.peak < 32767) "signal level"
-  let some full := report.audio | throw (IO.userError "missing stereo data")
-  expect (full.size == 4 * report.samples) "stereo byte count"
+  let report := Headless.run true (s.play all)
+  expect (report.frames == n && report.samples == sampleAt n) "sample accounting"
+  expect (report.peak == peak) s!"peak level {report.peak}"
+  let full := report.pcm
+  expect (full.data.size == 4 * report.samples) "stereo byte count"
   let mut cursor := 0
   for c in timeline.chapters do
     expect (cursor == c.first) s!"gap before {c.name}"
-    let excerpt := Headless.run true (timeline.play s.song c 100)
+    let excerpt := Headless.run true (s.play c)
     let begin := sampleAt c.first
-    let stop := sampleAt (c.first + 100)
-    expect (excerpt.audio == some (full.extract (4*begin) (4*stop))) s!"audio seek for {c.name}"
+    let stop := sampleAt c.stop
+    expect (excerpt.samples == c.samples && excerpt.frames == c.ticks) s!"duration of {c.name}"
+    expect (excerpt.pcm.data == full.data.extract (4*begin) (4*stop))
+      s!"audio seek for {c.name}"
     let some frame := excerpt.last | throw (IO.userError "missing video")
     expect (frame.rgb.size == frame.width * frame.height * 3) s!"RGB storage for {c.name}"
-    cursor := cursor + c.ticks
-  expect (cursor == all.ticks) "coverage"
+    let clip := c.take 41
+    let partialReport := Headless.run false (s.play clip)
+    expect (partialReport.frames == 41 && partialReport.samples == samplesBetween c.first (c.first+41)
+      && (c.take (c.ticks+1)).stop == c.stop) "chapter clipping"
+    if c.name == "pam" then splice s c 243
+    if c.name == "techno" then splice s c 1886
+    if c.name == "panicend" then splice s c 10
+    if c.name == "tunneli" then splice s c 125
+    if c.name == "sinfld" then splice s c 320
+    if c.name == "u2e" then splice s c 681
+    if c.name == "minvball" then splice s c 523
+    cursor := c.stop
+  expect (cursor == n) "coverage"
   IO.println s!"Played {report.frames} frames, {report.samples} stereo samples, peak {report.peak}."
+
+private def reprise : IO Unit := do
+  let song := Soundtrack.reprise
+  expect (song.rows.size == 3486 && song.ticks == 24774 &&
+          song.rows[2589].toArray.any (·.effect == .jump 33)) "MUSIC0 order jump"
+  let full := demo
+  let pause := Headless.run true (full.play ⟨"restart",33653,4,by decide⟩)
+  expect (pause.samples == samplesBetween 33653 33657 && pause.peak == 0) "second restart"
+  let expected := Audio.Player.seek song (5309 + sampleAt 33950)
+  let audio := (expected.render song 33950).1
+  let result := Headless.run true (full.play ⟨"return",33950,1,by decide⟩)
+  expect (result.peak > 0 && result.pcm.data == audio.pcm.data) "MUSIC0 resumes at order 18"
+  splice full ⟨"return",33642,500,by decide⟩ 15
+  splice full ⟨"jump",59050,400,by decide⟩ 60
+  let ending := Headless.run false (full.play ⟨"ending",68805,200,by decide⟩)
+  expect (ending.peak > 0 && ending.frames == 200) "final music rows"
+  let silence := Headless.run false (full.play ⟨"fade",68985,20,by decide⟩)
+  expect (silence.peak == 0 && silence.last.all (·.rgb.data.all (· == 0))) "silent exit"
+
+private def lineup : IO Unit := do
+  let parts := demo.timeline.chapters
+  expect (parts.map Chapter.first == [0,5539,7094,7473,7648,10722,11783,15789,16229,18253,
+    21438,26156,28728,30802,32862,33647,37559,38189,45955]) "reference cue points"
+  expect (parts.map Chapter.ticks == [5539,1555,379,175,3074,1061,4006,440,2024,3185,
+    4718,2572,2074,2060,785,3912,630,7766,23050]) "reference lengths"
+  expect (City.flight.models.size == 42 && City.flight.instances.size == 57 &&
+          City.flight.motion.size == 1801) "city data"
+  let lastIce := (visuals.ice.step 784 ()).1
+  let firstCity := (visuals.city.step 0 visuals.city.start).1
+  expect (lastIce.rgb == firstCity.rgb) "ice to city"
+  let sequence := (List.range 21).map fun i =>
+    (Credits.credits.step ⟨min 7765 (370*i+150), by change _ < 7766; omega⟩ ()).1.rgb
+  expect (sequence.eraseDups.length == 21 && sequence.all (·.data.any (· != 0))) "21 distinct cards"
+  let row (t : Fin 23050) := (Credits.roll.step t ()).1
+  expect ((row 543).pixels.toArray == (row 544).pixels.toArray &&
+          (row 543).pixels.toArray != (row 545).pixels.toArray) "scroll cadence"
+  let starMusic := Embedded.Hidden.song.onDMA {}
+  expect (starMusic.rows.size == 872 && starMusic.ticks == 5648 &&
+    starMusic.rows[489].toArray.any (·.effect == .jump 25)) "starfield soundtrack"
+  let stars := Headless.run false (hidden.play (hidden.timeline.all.take 1750))
+  expect (stars.peak > 1000 && stars.last.any (fun f => f.pixels.toArray.any (· ≥ 5) &&
+    f.pixels.toArray.any (· == 3))) "starfield and text planes"
 
 def main : IO Unit := do
   arithmetic
   intervals
   fullVolume
-  visuals demo
-  playback demo
+  checkVisuals
+  effects
+  tracker
+  introMusic
+  reprise
+  prologue
+  lineup
+  splice demo ⟨"transition",7643,500,by decide⟩ 5
+  splice demo ⟨"restart",7643,500,by decide⟩ 9
+  playback shortDemo ["beglogo", "tunneli", "lnszoom", "minvball", "endlogo"] 24549
+  playback hidden ["ddstars"] 32768
+  playback demo ["alku", "u2a", "pam", "beglogo", "glenz", "tunneli", "techno",
+    "panicend", "mntscrl", "lnszoom", "plzpart", "minvball", "rayscrl", "sinfld",
+    "jplogo", "u2e", "endlogo", "cred", "endscrl"] 32768
   IO.println "All tests passed."

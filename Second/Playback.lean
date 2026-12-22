@@ -1,52 +1,36 @@
-import Second.Scene
-import Second.Audio.Player
+import Second.Timeline
+import Second.Program
+import Second.Audio.Score
 
 namespace Second
 
-/-- A single effect hands off a complete slice of the show. The interpreter
-    owns pacing, input and presentation, and can request an early stop. -/
-class MonadDemo (m : Type → Type) extends Monad m where
-  present : (tick : Nat) → Frame → Block tick → m Bool
+/-- Video and sound must cover the same interval. -/
+structure Show (ticks : Nat) (σ : Type) where
+  timeline : Timeline ticks σ
+  score : Audio.Score 0 ticks
 
-structure Chapter where
-  name : String
-  first : Nat
-  ticks : Nat
+namespace Show
 
-structure Timeline (ticks : Nat) (σ : Type) where
-  video : Scene ticks σ
-  chapters : List Chapter
+private def frames (showtime : Show n σ) (chapter : Chapter n) (i : Nat)
+    (bounded : i ≤ chapter.ticks) (video : σ) (audio : Audio.Score.Cursor showtime.score (chapter.first+i)) :
+    Program Unit (chapter.first+i) chapter.stop :=
+  if more : i < chapter.ticks then
+    let time := chapter.global ⟨i, more⟩
+    let (frame, nextVideo) := showtime.timeline.video.step time video
+    let (block, nextAudio) := audio.render time.isLt
+    (Program.present frame block).bind fun _ =>
+      frames showtime chapter (i+1) more nextVideo nextAudio
+  else
+    have same : chapter.first + i = chapter.stop := by unfold Chapter.stop; omega
+    same ▸ Program.pure ()
+termination_by chapter.ticks - i
 
-namespace Timeline
+/-- Resume the active scene at its local tick. The score and the final fade
+    always use the absolute clock, including during an excerpt. -/
+def play (showtime : Show n σ) (c : Chapter n) : Program Unit c.first c.stop :=
+  have fits : c.first ≤ n := by have := c.fits; omega
+  let state := showtime.timeline.stateAt ⟨c.first, by omega⟩
+  frames showtime c 0 (Nat.zero_le _) state (showtime.score.seek c.first ⟨Nat.zero_le _, fits⟩)
 
-def samples (_ : Timeline n σ) := sampleAt n
-
-def part (name : String) (video : Scene n σ) : Timeline n σ :=
-  ⟨video, [⟨name, 0, n⟩]⟩
-
-def seq (a : Timeline n σ) (b : Timeline k τ) : Timeline (n+k) (σ × τ) :=
-  ⟨a.video.seq b.video, a.chapters ++ b.chapters.map fun c => { c with first := n + c.first }⟩
-
-def all (_ : Timeline n σ) : Chapter := ⟨"all", 0, n⟩
-
-def find? (timeline : Timeline n σ) (name : String) : Option Chapter :=
-  timeline.chapters.find? (·.name == name)
-
-/-- The visual state starts fresh at chapter boundaries. The song uses
-    absolute time, so a chapter sounds the same when played on its own. -/
-def play [MonadDemo m] (timeline : Timeline n σ) (song : Audio.Song rowCount)
-    (chapter : Chapter) (limit : Nat := chapter.ticks) : m Unit := do
-  let mut video := timeline.video.start
-  let mut player := Audio.Player.seek song (sampleAt chapter.first)
-  let stop := min n (chapter.first + min limit chapter.ticks)
-  for h : tick in [chapter.first:stop] do
-    let time : Fin n := ⟨tick, Nat.lt_of_lt_of_le h.upper (Nat.min_le_left _ _)⟩
-    let (frame, nextVideo) := timeline.video.step time video
-    let gain : Audio.Fade := .ofScaled (min 128 (n - 1 - tick) : Nat)
-    let (audio, nextPlayer) := player.render song tick gain
-    unless ← MonadDemo.present tick frame audio do break
-    video := nextVideo
-    player := nextPlayer
-
-end Timeline
+end Show
 end Second

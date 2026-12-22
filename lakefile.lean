@@ -10,8 +10,18 @@ lean_lib Second
 target sourceBytes pkg : Array FilePath := do
   let dir := pkg.buildDir / "sourceBytes"
   let names : Array FilePath := #[
-    "SRTITLE.UP", "PIC.UH", "TUNNEL.DAT", "SINIT.DAT", "LENS.EXB", "LENS.EXP", "MUSIC1.S3M"]
-  let jobs ← names.mapM fun name => do
+    "SRTITLE.UP", "PIC.UH", "TUNNEL.DAT", "SINIT.DAT", "LENSPIC.BBK", "LENS.EXP", "MUSIC1.S3M",
+    "FC.UH", "PIC.EGA", "CIRCLE2.EGA", "TROLL.UP", "ICEKNGDM.UP",
+    "MUSIC0.S3M", "HOI.U", "FONA.UH", "OUT.ANI", "PAL.PAL", "U2ABG.UH",
+    "U2A.001", "U2A.002", "U2A.003", "U2A.00M", "U2A.0AA", "U2A.0AB",
+    "HILLBACK.CLX", "O2.SCI", "POS1.DAT", "POS2.DAT", "POS3.DAT",
+    "BKG.CLX", "MIEKKA.SCI", "WAT1.DAT", "WAT2.DAT", "WAT3.DAT",
+    "LENS.EX0", "LENS.EX1", "LENS.EX2", "LENS.EX3", "LENS.EX4",
+    "PLZPART.srd", "W1DTA.BIN", "W2DTA.BIN", "CRED.srd", "ENDSCRL.srd",
+    "ENDSCROL.TXT", "TEXTS.16", "U2E.00M", "U2E.0AA", "U2E.0AB"]
+  let city : Array FilePath := (Array.range 42).map fun i =>
+    FilePath.mk ("U2E." ++ ((toString (1001+i)).drop 1).toString)
+  let jobs ← (names ++ city).mapM fun name => do
     let input ← inputBinFile (pkg.dir / "assets" / name)
     buildFileAfterDep (dir / name) input fun file => do
       let data ← IO.FS.readBinFile file
@@ -20,9 +30,16 @@ target sourceBytes pkg : Array FilePath := do
       IO.FS.writeFile (dir / name) packed
   return Job.collectArray jobs
 
+lean_lib Media where
+  needs := #[sourceBytes]
+
+target waveTables pkg : Array FilePath := do
+  let names : Array FilePath := #["LSINI4.INC", "LSINI16.INC", "PSINI.INC", "PTAU.INC", "SPLINE.INC"]
+  return Job.collectArray (← names.mapM fun name => inputTextFile (pkg.dir / "assets" / name))
+
 lean_lib AssetCompiler where
   globs := #[.submodules `AssetCompiler]
-  needs := #[sourceBytes]
+  needs := #[sourceBytes, waveTables]
 
 lean_exe assetc where
   root := `CompileAssets

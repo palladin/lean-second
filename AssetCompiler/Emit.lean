@@ -26,14 +26,18 @@ private def pixels (p : Pixels w h) : String :=
 -- Emit the bound proof explicitly. Numerals at a Fin type wrap modulo n.
 private def fin (x : Fin n) : String := s!"⟨{x.val}, by decide⟩"
 
-private def palette (p : Palette) : String :=
+def palette (p : Palette) : String :=
   vector (p.toArray.map fun c => s!"Color.mk {fin c.r} {fin c.g} {fin c.b}")
 
 def picture (name : String) (p : Logo.Picture) : String :=
   s!"def {name} : Logo.Picture := ⟨{pixels p.pixels}, {palette p.palette}⟩\n"
 
-def portrait (texture : Pixels 256 256) (colors : Palette) (track : Bytes (2000 * 8)) : String :=
-  s!"def portrait := Zoom.Portrait.ofTrack ({pixels texture}) ({palette colors}) ({bytes track.data})\n"
+def platform (image : Bytes (320 * 200)) (colors : Palette) : String :=
+  s!"def platform : Pixels 320 200 := pixels ({bytes image.data})\n" ++
+    s!"def platformPalette : Palette := {palette colors}\n"
+
+def portrait (page : Pixels 320 200) (colors : Palette) (track : Bytes (4*715 + 8*2000)) : String :=
+  s!"def portrait := Zoom.Portrait.ofTrack ({pixels page}) ({palette colors}) ({bytes track.data})\n"
 
 def table (name : String) (b : Bytes n) : String :=
   s!"def {name} : Bytes {n} := {bytes b.data}\n"
@@ -46,6 +50,12 @@ private def key : Key → String
 private def effect : Effect → String
   | .none => ".none"
   | .breakRow => ".breakRow"
+  | .jump order => s!".jump {order}"
+  | .setSpeed speed => s!".setSpeed ⟨{speed.val}, by decide⟩"
+  | .retrigger param => s!".retrigger {param.toNat}"
+  | .arpeggio chord => s!".arpeggio {chord.toNat}"
+  | .vibratoSlide amount => s!".vibratoSlide {amount}"
+  | .delay n => s!".delay {n}"
   | .volumeSlide n => s!".volumeSlide {n}"
   | .pitchSlide up n => s!".pitchSlide {up} {n}"
   | .glide n => s!".glide {n}"
@@ -93,7 +103,9 @@ private def row (r : Row) : StateM Score String := do
 
 def song (s : Song n) : String :=
   let (rows, score) := (s.rows.toArray.mapM row).run {}
-  let timing := s!"⟨{s.speed.val}, by decide⟩, ⟨{s.tempo.val}, by decide⟩"
-  String.join score.declarations.toList ++ s!"def song : Song {n} := ⟨{vector rows}, {timing}⟩\n"
+  let timing := s!"⟨{s.speed.val}, by decide⟩ ⟨{s.tempo.val}, by decide⟩ {s.ticks}"
+  String.join score.declarations.toList ++
+    s!"private def chart : Vector Row {n} := {vector rows}\n" ++
+    s!"def song := Song.ofRows chart {timing} (by native_decide)\n"
 
 end AssetCompiler.Emit

@@ -1,4 +1,4 @@
-import Second.Playback
+import Second.Program
 
 namespace Second.SDL
 
@@ -7,22 +7,19 @@ namespace Second.SDL
     (rgb pcm : @& ByteArray) : IO Bool
 @[extern "second_close"] private opaque close : IO Unit
 
-structure Device where
-  startSample : Nat
-  muted : Bool
+/-- An interrupted presentation returns no completion state. -/
+private def live (mute : Bool) : Interpreter (OptionT IO) (Progress first) where
+  present clock frame audio := OptionT.mk do
+    let pcm := if mute then ByteArray.empty else pcmBytes audio
+    let accepted ← present clock.samples.toUInt64 frame.width.toUInt32 frame.height.toUInt32 frame.rgb pcm
+    return if accepted then some (clock.advance audio) else none
 
-abbrev Live := ReaderT Device IO
-
-instance : MonadDemo Live where
-  present tick frame audio := do
-    let dev ← read
-    let elapsed := sampleAt tick - dev.startSample
-    let pcm := if dev.muted then ByteArray.empty else pcmBytes audio
-    present elapsed.toUInt64 frame.width.toUInt32 frame.height.toUInt32 frame.rgb pcm
-
-def run (first : Nat) (mute fullscreen : Bool) (program : Live Unit) : IO Unit := do
+def run (mute fullscreen : Bool) (program : Program Unit first stop) :
+    IO (Option (Progress first stop)) := do
   start sampleRate.toUInt32 mute fullscreen
-  try program.run ⟨sampleAt first, mute⟩
+  try
+    let result ← (program.run (live mute) (Progress.start first)).run
+    return result.map Prod.snd
   finally close
 
 end Second.SDL

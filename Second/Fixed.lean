@@ -110,6 +110,19 @@ abbrev SumFits [Binary α] (x y : Fixed u f α) : Prop :=
 @[inline] def trunc (x : Fixed u f Int64) (_h : f < 63 := by decide) : Fixed u 0 Int64 :=
   ⟨x.raw / (1 <<< f.toInt64)⟩
 
+/-- Wrap the full Q16 position, preserving the fraction across any number
+    of turns. A loop start in `Fin length` makes its period positive. -/
+@[inline] def wrapLoop (x : Playhead Nat) (start : Fin length) :
+    { p : Playhead Nat // start.val ≤ (p.down 0).whole ∧ (p.down 0).whole < length } :=
+  let first := start.val * 65536
+  let period := (length - start.val) * 65536
+  let phase := (x.raw - first) % period
+  ⟨⟨first + phase⟩, by
+    change start.val ≤ (first + phase) >>> 16 ∧ (first + phase) >>> 16 < length
+    rw [Nat.shiftRight_eq_div_pow]
+    have : phase < period := Nat.mod_lt _ (by omega)
+    omega⟩
+
 end Fixed
 
 /-- An exact value, with a closed interval for its numerator. Bounds and

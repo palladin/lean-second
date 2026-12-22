@@ -52,27 +52,41 @@ private def rotate (normal turned : Texture) (p : Pose) : Pixels 160 100 :=
     let delta := cols.get ⟨i.val % 160, by omega⟩
     tex.get (base + delta).toFin
 
+-- The change of display mode blanks the DAC. The first palette upload
+-- follows the first rotation frame, so the fade uses the zero-based tick.
 private def flash (t : Fin 2000) (c : Color) : Color :=
-  let frame := t.val + 1
+  let frame := t.val
+  if frame == 0 then .black else
   let fade := min 63 ((frame - 1872) / 2)
   c.map fun v =>
     let value := (v.val * (63 - fade) + fade * 63) / 63 + (15 - frame) * 5
     Fin.ofNat 64 (min 63 value)
 
 structure Portrait where
-  private texture : Texture
-  private palette : Palette
+  page : Pixels 320 200
+  palette : Palette
+  lensPath : Bytes (4 * 715)
   private motion : Vector Pose 2000
 
-/-- Every frame has exactly four signed words in the headerless motion table. -/
-def Portrait.ofTrack (texture : Pixels 256 256) (palette : Palette) (track : Bytes (2000 * 8)) :
-    Portrait :=
-  ⟨texture, palette, Vector.ofFn (pose track)⟩
+/-- The first 715 pairs move the lens. The remaining 2,000 records
+    contain four signed words per rotation frame. -/
+def Portrait.ofTrack (page : Pixels 320 200) (palette : Palette) (track : Bytes (4*715 + 8*2000))
+    (_bank : page.toArray.all (· < 64) = true := by native_decide) : Portrait :=
+  ⟨page, palette, track.slice 0 (4*715), Vector.ofFn (pose (track.slice (4*715) (8*2000)))⟩
+
+/-- Crop the same page used for refraction to the square, wrapping texture. -/
+private def texture (page : Pixels 320 200) : Texture :=
+  Vector.ofFn fun i =>
+    let x := i.val % 256 + 32
+    let row := i.val / 256 * 10 / 11 - 18
+    let y : Fin 200 := if h : row < 200 then ⟨row, h⟩ else 0
+    page.get ⟨y.val*320 + x, by omega⟩
 
 /-- The rotating finale of LNSZOOM. The presenter doubles both axes. -/
 def scene (p : Portrait) : Scene 2000 Unit :=
-  let turned := quarterTurn p.texture
+  let normal := texture p.page
+  let turned := quarterTurn normal
   Scene.draw fun t =>
-    ⟨160, 100, rotate p.texture turned (p.motion.get t), p.palette.map (flash t)⟩
+    ⟨160, 100, rotate normal turned (p.motion.get t), p.palette.map (flash t)⟩
 
 end Second.Zoom

@@ -1,4 +1,4 @@
-import Second.Bytes
+import Second.Data
 import Second.Effects.Logo
 
 open Second
@@ -7,34 +7,22 @@ namespace AssetCompiler
 
 abbrev SixBit (b : Bytes 768) := ∀ i, (b.get i).toNat < 64
 
-private def palette (b : Bytes 768) (bounds : SixBit b) : Palette :=
-  Vector.ofFn fun i =>
-    let channel (c : Fin 3) : Fin 64 :=
-      let j : Fin 768 := ⟨3*i.val + c.val, by omega⟩
-      ⟨(b.get j).toNat, bounds j⟩
-    ⟨channel 0, channel 1, channel 2⟩
+def palette (b : Bytes 768) (bounds : SixBit b) : Palette :=
+  b.colors bounds
 
 structure LensTrack where
   data : Bytes (4 + 2*1430 + 8*2000)
   valid : data.word 2 = 1430
 
-def LensTrack.motion (t : LensTrack) : Bytes (8*2000) :=
-  t.data.slice (4 + 2*1430) (8*2000)
+def LensTrack.motion (t : LensTrack) : Bytes (4*715 + 8*2000) :=
+  t.data.slice 4 (4*715 + 8*2000)
 
-structure Portrait where
+structure Bitmap where
   data : Bytes (16 + 768 + 320*200)
   header : data.word 0 = 0x6855 ∧ data.word 4 = 320 ∧ data.word 6 = 200
   channels : SixBit (data.slice 16 768)
 
-def Portrait.colors (p : Portrait) := palette (p.data.slice 16 768) p.channels
-
-def Portrait.texture (p : Portrait) : Pixels 256 256 :=
-  let source := p.data.slice 784 64000
-  Vector.ofFn fun i =>
-    let x := i.val % 256 + 32
-    let row := i.val / 256 * 10 / 11 - 18
-    let y : Fin 200 := if h : row < 200 then ⟨row, h⟩ else 0
-    source.get ⟨y.val*320 + x, by omega⟩
+def Bitmap.colors (p : Bitmap) := palette (p.data.slice 16 768) p.channels
 
 namespace Raster
 

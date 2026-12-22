@@ -1,0 +1,2 @@
+# The decoder reads byte offsets, including CRLF in the original text files.
+assets/** -text -diff

@@ -1,15 +1,13 @@
 import AssetCompiler.Tracker
 import AssetCompiler.Source
 import AssetCompiler.Artwork
+import AssetCompiler.PBM
 
 namespace AssetCompiler
 
 def track : LensTrack := ⟨Source.track, by native_decide⟩
 
-def portrait : Portrait where
-  data := Source.image
-  header := by native_decide
-  channels := by native_decide
+def portrait : PBM.Picture := (PBM.decode Source.image).get (by native_decide)
 
 def title : LogoFile 44575 where
   data := Source.title
@@ -25,28 +23,32 @@ def logo : LogoFile 45884 where
   channels := by native_decide
   raster := by native_decide
 
--- Solve the dependent fields together. A sample or event can only be
--- inspected after its offsets and instrument bank have been certified.
-def score : Tracker.Score := by
-  refine {
-    source := {
-      layout := {
-        data := Source.music
-        header := ?_
-        counts := ?_
-        channels := ?_
-        orders := ?_
-        instruments := ?_
-        patterns := ?_
-      }
-      instruments := ?_
-      extents := ?_
-    }
-    events := ?_
-  }
-  -- Stop on the first unmet prerequisite. Repeat suppresses that diagnostic,
-  -- so report the remaining goal explicitly when there is one.
-  repeat native_decide
-  first | done | native_decide
+def platform : Bitmap where
+  data := Source.platform
+  header := by native_decide
+  channels := by native_decide
+
+def troll : LogoFile 70718 where
+  data := Source.troll
+  fits := by decide
+  header := by native_decide
+  channels := by native_decide
+  raster := by native_decide
+
+def ice : LogoFile 58566 where
+  data := Source.ice
+  fits := by decide
+  header := by native_decide
+  channels := by native_decide
+  raster := by native_decide
+
+-- Check both directories, then their sample extents, then the events
+-- against the resulting bank. No file parsing is needed at playback.
+local macro "certifyModule " file:term : tactic => `(tactic| (
+  refine ⟨⟨⟨$file, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩, ?_⟩
+  all_goals native_decide))
+
+def score : Tracker.Score Tracker.main := by certifyModule Source.music
+def introduction : Tracker.Score Tracker.intro := by certifyModule Source.prelude
 
 end AssetCompiler

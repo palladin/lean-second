@@ -7,6 +7,7 @@ open Second
 private structure Options where
   part : Option String := none
   ticks : Option Nat := none
+  short : Bool := false
   mute : Bool := false
   fullscreen : Bool := false
   list : Bool := false
@@ -15,9 +16,11 @@ private structure Options where
   wave : Option String := none
 
 private def usage := "Second Reality • Lean\n\n\
-  lake exe second [--part NAME] [--ticks N] [--mute] [--fullscreen]\n\
-  lake exe second --list\n\
-  lake exe second --check [--part NAME] [--ticks N] [--snapshot FILE.ppm] [--wav FILE.wav]\n\n\
+  lake exe second [--short] [--part NAME] [--ticks N] [--mute] [--fullscreen]\n\
+  lake exe second [--short] --list\n\
+  lake exe second [--short] --check [--part NAME] [--ticks N] [--snapshot FILE.ppm] [--wav FILE.wav]\n\n\
+  --short selects the original five-scene cut.\n\
+  --part ddstars plays the separate hidden starfield for 8,000 ticks.\n\
   Space pauses, F toggles fullscreen, Esc exits."
 
 private def parse (opts : Options) : List String → Except String Options
@@ -27,6 +30,7 @@ private def parse (opts : Options) : List String → Except String Options
     let some n := count.toNat? | throw "expected a positive tick count"
     if n == 0 then throw "expected a positive tick count"
     parse { opts with ticks := some n } rest
+  | "--short" :: rest => parse { opts with short := true } rest
   | "--mute" :: rest => parse { opts with mute := true } rest
   | "--fullscreen" :: rest => parse { opts with fullscreen := true } rest
   | "--list" :: rest => parse { opts with list := true } rest
@@ -35,28 +39,34 @@ private def parse (opts : Options) : List String → Except String Options
   | "--wav" :: path :: rest => parse { opts with check := true, wave := some path } rest
   | bad :: _ => .error s!"unknown or incomplete argument '{bad}'\n{usage}"
 
-private def select (timeline : Timeline n σ) : Option String → Except String Chapter
+private def select (timeline : Timeline n σ) : Option String → Except String (Chapter n)
   | none => .ok timeline.all
   | some name => match timeline.find? name with
     | some chapter => .ok chapter
     | none => .error s!"unknown part '{name}', see --list"
 
-def main (args : List String) : IO Unit := do
-  if args.contains "--help" then return ← IO.println usage
-  let opts ← IO.ofExcept (parse {} args)
+private def run (demo : Show n σ) (opts : Options) : IO Unit := do
   let timeline := demo.timeline
   if opts.list then
     for part in timeline.chapters do
       IO.println s!"{part.name}\t{part.ticks} ticks\tstarts at {part.first}"
     return
-  let chapter ← IO.ofExcept (select timeline opts.part)
-  let limit := opts.ticks.getD chapter.ticks
+  let part ← IO.ofExcept (select timeline opts.part)
+  let chapter := part.take (opts.ticks.getD part.ticks)
+  let program := demo.play chapter
   if opts.check then
-    let report := Headless.run opts.wave.isSome (timeline.play demo.song chapter limit)
+    let report := Headless.run opts.wave.isSome program
     if let (some path, some frame) := (opts.picture, report.last) then
       IO.FS.writeBinFile path (Headless.ppm frame)
-    if let (some path, some pcm) := (opts.wave, report.audio) then
-      IO.FS.writeBinFile path (Headless.wav pcm)
+    if h : opts.wave.isSome then
+      IO.FS.writeBinFile (opts.wave.get h) (Headless.wav (report.pcm h))
     IO.println s!"{chapter.name}  {report.frames} frames  {report.samples} stereo samples  peak {report.peak}"
   else
-    SDL.run chapter.first opts.mute opts.fullscreen (timeline.play demo.song chapter limit)
+    discard <| SDL.run opts.mute opts.fullscreen program
+
+def main (args : List String) : IO Unit := do
+  if args.contains "--help" then return ← IO.println usage
+  let opts ← IO.ofExcept (parse {} args)
+  if opts.short then run shortDemo opts
+  else if opts.part == some "ddstars" then run hidden opts
+  else run demo opts

@@ -11,8 +11,94 @@
 | [SecondRealityRust](https://github.com/waffleking32/SecondRealityRust/tree/906a8a31442a4ee9bc80cd6ff740f297ebb18b3c) by Eric Webster | Tick rate, tunnel shading, particle motion and chapter selection |
 | [SecondRealityW32](https://github.com/ConspiracyHu/SecondRealityW32) by Conspiracy | Early native reconstruction, tracker playback and the origins of the C++ port |
 
-## The Lean implementation
+## Playing the Lean port
 
-[Scenes](Second/Scene.lean) compose by adding their durations. The [clock](Second/Time.lean) assigns each frame an exact interval of stereo samples. [Playback](Second/Playback.lean) sends those frames and samples to either SDL2 or a headless interpreter.
+With the pinned [Lean toolchain](lean-toolchain), a C compiler, `pkg-config` and SDL2 installed, run `lake exe second`. The first build embeds the artwork and music. The player opens straight into the show. Music starts over black and the first credit fades in after about 16 seconds.
 
-The [tunnel](Second/Effects/Tunnel.lean) computes the visible rings from their ages. The [particle scene](Second/Effects/Balls.lean) joins four launch sequences and computes the camera angle directly from the local tick. The [tracker](Second/Audio/Player.lean) mixes the original module in Lean.
+The full show runs for 69,005 refreshes at 70.086 Hz, about **16 minutes 25 seconds**. Space pauses playback, F toggles fullscreen and Esc exits. Use `--mute` for the silent clock. The five-scene cut is still available with `--short`. The separate starfield has no natural ending, so `--part ddstars` uses the reference player's 8,000-refresh window.
+
+```sh
+lake exe second --list
+lake exe second --fullscreen
+lake exe second --part u2e
+lake exe second --part ddstars
+lake exe second --short
+```
+
+For a headless run, `--check` renders the selected interval and reports its frame count, stereo sample count and peak level. `--snapshot` saves the last frame at its native resolution. `--wav` saves the audio for the same interval. Both switches imply `--check`.
+
+```sh
+lake exe second --check
+lake exe second --part glenz --ticks 2108 --snapshot glass.ppm
+lake exe second --part plzpart --ticks 4036 --snapshot cube.ppm --wav plasma.wav
+lake test
+```
+
+## Show order
+
+The [timeline](Second/Show.lean) places all 19 chapters on the same clock. A part selected with `--part` starts with the music already in position.
+
+| Part | First tick | What appears |
+| --- | ---: | --- |
+| [alku](Second/Effects/Alku.lean) | 0 | Opening titles and scrolling landscape |
+| [u2a](Second/Effects/Landing.lean) | 5,539 | Landing pad and approach |
+| [pam](Second/Effects/Pam.lean) | 7,094 | Explosion and palette flashes |
+| [beglogo](Second/Effects/Logo.lean) | 7,473 | Second Reality title |
+| [glenz](Second/Effects/Glenz.lean) | 7,648 | Bouncing glass solids and checkerboard |
+| [tunneli](Second/Effects/Tunnel.lean) | 10,722 | Tunnel of points |
+| [techno](Second/Effects/Techno.lean) | 11,783 | Interference rings, [rotating bars](Second/Effects/Bars.lean) and troll |
+| [panicend](Second/Effects/PanicEnd.lean) | 15,789 | CRT collapse |
+| [mntscrl](Second/Effects/Scroll.lean) | 16,229 | Text moving over the forest |
+| [lnszoom](Second/Effects/Lens.lean) | 18,253 | Refracting lens and [rotating portrait](Second/Effects/Zoom.lean) |
+| [plzpart](Second/Effects/Plasma.lean) | 21,438 | Plasma and [texture-mapped cube](Second/Effects/Cube.lean) |
+| [minvball](Second/Effects/Balls.lean) | 26,156 | Bouncing particles |
+| [rayscrl](Second/Effects/Scroll.lean) | 28,728 | Text projected over water |
+| [sinfld](Second/Effects/Terrain.lean) | 30,802 | Rolling wave field |
+| [jplogo](Second/Effects/Ice.lean) | 32,862 | Ice Kingdom spring animation |
+| [u2e](Second/Effects/City.lean) | 33,647 | City flythrough and 3D lettering |
+| [endlogo](Second/Effects/City.lean) | 37,559 | Closing logo |
+| [cred](Second/Effects/Credits.lean) | 38,189 | 21 illustrated credit cards |
+| [endscrl](Second/Effects/Credits.lean) | 45,955 | Scrolling credits and final fade |
+
+## Timing and playback
+
+A [scene](Second/Scene.lean) receives a local tick in `Fin ticks` and returns a frame and its next state. [Timeline composition](Second/Timeline.lean) places the scenes and their chapter boundaries together. A seek can jump directly to a stateless effect. For a stateful effect it replays just the active chapter up to the requested tick.
+
+The [score](Second/Soundtrack.lean) and video must cover the same interval. At tick `t` the [sample boundary](Second/Time.lean) is `⌊48000000 × t / 70086⌋`. Using absolute boundaries keeps the fractional part of a sample from accumulating at cuts. A complete pass produces **47,259,652 stereo sample pairs** at 48 kHz.
+
+| Ticks, end excluded | Music |
+| --- | --- |
+| 0–7,648 | `MUSIC0.S3M` at 120 BPM, already playing at the first picture |
+| 7,648–7,652 | Four silent refreshes as Glenz begins |
+| 7,652–33,653 | `MUSIC1.S3M` at 130 BPM |
+| 33,653–33,657 | Four silent refreshes during the transition into the city |
+| 33,657–69,005 | `MUSIC0.S3M` from order 18, including the jump back to order 33, fade and 20 silent refreshes |
+
+The [tracker](Second/Audio/Player.lean) reads the eight channels in Lean. The opening uses the retail player's 120 BPM override of the 125 BPM file header. The [starfield](Second/Effects/Stars.lean) starts at order 70 of `MUSIC0.S3M`. The short cut uses the continuous sample clock and plays only `MUSIC1.S3M`.
+
+The [mixer](Second/Audio/Mixer.lean) models the stereo Sound Blaster path for the full show and the starfield. It mixes four voices per side, saturates to eight bits and interpolates to 48 kHz. A Q18 step incorporates the fractional sampling rate of the 44.1 kHz recording. The native output device runs at 48 kHz.
+
+The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs past the DMA origin. The tracker changes modules after 5,248 and 19,299 ticks of the respective outgoing modules. Each change preserves the unfinished 64-byte buffer cell. A [cue](Second/Audio/Score.lean) checks that the song covers its interval. Seeking restores the tracker position and the interpolation phase from the same absolute sample count.
+
+[Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports. The [tests](Tests.lean) compare each chapter's audio with the corresponding slice of a continuous render and check frame and sample agreement across selected cuts.
+
+## Source material
+
+The 96 files in [assets](assets) total 3,318,140 bytes. The local project archive supplied the source data. The retail DOSBox run in `SRReference.zip` supplied timing measurements for the scene changes, illustrated credit pauses and audio clock. Lean computes the frames and music during playback. Neither archive is required at runtime.
+
+The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids and plasma. The city renders two refreshes per pose. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
+
+The [portrait decoder](AssetCompiler/PBM.lean) reads the artist’s `LENS/LENSPIC.BBK` directly. Its 320 × 200 indexed image matches the retail recording, including the pentagram on the forehead. The development file `LENS.EXB` has the same palette and differs at 2,058 pixels. The reveal, refraction and rotating zoom all use the same decoded portrait.
+
+The [asset compiler](CompileAssets.lean) expands pictures, tracker rows and motion tables. [Media](Media.lean) embeds the other scene inputs, including the city models with their individual byte lengths. The [flight decoder](Second/Flight/Model.lean) checks model references and camera motion for both routes. The [renderer](Second/Flight/Render.lean) shares clipping and polygon drawing between them.
+
+| Original directories | Data used |
+| --- | --- |
+| `MAIN`, `MAIN/DATA` | Both S3M files, `ENDSCROL.TXT` and data sections from CRED, ENDSCRL and PLZPART stored as sparse `.srd` files |
+| `ALKU`, `BEG`, `PAM`, `END` | Opening font, landscape, title, explosion packets, palette and closing logo |
+| `VISU/C`, `VISU/C/SCENE` | Landing background, three U2A models, 42 U2E models, scene directories and 521 and 1,801 poses respectively |
+| `GLENZ`, `TUNNELI` | Platform, tunnel texture and path |
+| `DDSTARS`, `TECHNO` | EGA quadrants, starfield text and troll picture. The mask in `CIRCLE2.EGA` comes from `_CIRCLE2.OBK` |
+| `FOREST`, `WATER` | Both backgrounds, text strips and six projection maps |
+| `LENS`, `PLZPART` | Portrait, path, refraction tables, wave tables and spline coefficients |
+| `COMAN`, `JPLOGO` | Two height fields and the Ice Kingdom picture |
