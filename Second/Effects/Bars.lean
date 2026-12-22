@@ -1,3 +1,5 @@
+import Second.Audio.DMA
+import Second.Display
 import Second.Effects.PanicEnd
 
 namespace Second.Bars
@@ -5,37 +7,35 @@ namespace Second.Bars
 abbrev Page := Pixels 320 200
 private def blank : Page := .replicate _ 0
 
-/-- Eight rows of MUSIC1 take 24 ticks at 769 DMA bytes per tick.
-    At the white flash, the next beat is 54 retraces and six stereo
-    pairs away. The recorder consumes pairs with a Q14 rate step. -/
-private def pulse (i : Nat) : Nat :=
-  let step := 20000 * 16384 / 44100
-  let pairs := 6 + 12*769*i
-  let divisor := 44100 * step * 1000
-  54 + (pairs * 16384 * 70086 + divisor - 1) / divisor
+/-- The first pulse follows the white flash by 54 refreshes and six
+    source pairs. Subsequent pulses share the soundtrack's clock. -/
+private def origin : Instant .video := 54
+private def offset : Duration .source := 6
 
-private def intensity (t : Nat) : Nat := Id.run do
-  -- Two successive beats are at least 32 refreshes apart.
-  let candidate := (t-55)/32
-  let n := if t > pulse candidate then candidate else candidate-1
-  if n < 5 then return 0
-  return 15 - (t - (pulse n + 1))
+private def pulse (period : Period .source) (i : Nat) : Instant .video :=
+  origin + Audio.DMA.refreshes (offset + period.times i)
 
-private def wipe (t : Nat) : Frame := Id.run do
+private def intensity (period : Period .source) (t : Instant .video) : Nat :=
+  -- Light changes on the refresh after the pulse.
+  let played := Audio.DMA.elapsed (t.since origin.next)
+  let n := period.cycles ⟨played.val - offset.val⟩
+  if n < 5 then 0 else 15 - (t.since (pulse period n).next).val
+
+private def wipe (period : Period .source) (t : Instant .video) : Frame := Id.run do
   let mut out : Page := .replicate _ 15
   let mut flash := 128
   for hb : b in [:4] do
     have : b < 4 := hb.upper
-    let start := pulse b + (if b == 0 then 0 else 4)
-    if t < start then break
-    let k := t-start
+    let start := pulse period b + (if b == 0 then 0 else 4 : Duration .video)
+    if t.val < start.val then break
+    let k := (t.since start).val
     let height := min 200 ((k+1)*(k+2)/2)
     for hy : y in [:height] do
       have : y < height := hy.upper
       for hx : x in [:80] do
         have : x < 80 := hx.upper
         out := out.set (320*y+80*b+x) 0 (by omega)
-    flash := match t-pulse (b+1) with
+    flash := match (t.since (pulse period (b+1))).val with
       | 0 => 128-16*(k-1) | 1 => 16 | 2 => 32 | 3 => 96 | _ => 128
   let colors := Vector.ofFn fun i : Fin 256 =>
     let level (k : Nat) := Color.dac (i.val*k/2)
@@ -127,7 +127,7 @@ private def fill (old edges : Page) (plane : Fin 4) : Page := Id.run do
   return out
 
 structure State where
-  pages : Vector Page 8 := .replicate _ blank
+  pages : Display.Bank 8 := .clear
   angle : Nat := 45
   spin : Nat := 10
   gap : Int := 50
@@ -148,12 +148,12 @@ private def depart (image : Page) (n : Nat) : Page :=
 
 /-- Rotate one bitplane on each visit to a page. Between visits the
     remaining three planes supply the trail of earlier orientations. -/
-def draw (elapsed : Fin 2146) (s : State) : Frame × State := Id.run do
+private def draw (period : Period .source) (elapsed : Fin 2146) (s : State) : Frame × State := Id.run do
   let t := elapsed.val
-  if t < 189 then return (wipe t,s)
+  if t < 189 then return (wipe period ⟨t⟩,s)
   if t == 189 then return (.black 320 200,s)
-  let colors := palette (intensity t)
-  if t == 610 then return (⟨320,200,s.pages[3],colors⟩,s)
+  let colors := palette (intensity period ⟨t⟩)
+  if t == 610 then return ((s.pages.latch 3).frame colors,s)
   if t == 1451 then return (.black 320 200,{gap := 6400})
   let s := if t == 611 then {s with angle := 50,spin := 10,gap := 6400,velocity := 0} else s
   let first := t < 611
@@ -167,15 +167,18 @@ def draw (elapsed : Fin 2146) (s : State) : Frame × State := Id.run do
   let display := if t == 611 then 3 else index (n-1)
   let pos := if spiral then center n else ⟨160,100⟩
   let edges := boxes s.angle (if first then s.gap else s.gap.tdiv 64) pos
-  let page := fill s.pages[slot] edges (Fin.ofNat 4 (n/count))
+  let page := (s.pages.begin slot).rasterize fun old => fill old edges (Fin.ofNat 4 (n/count))
   let bounce := decide (s.gap+s.velocity < if first then 25 else 0)
   let next := { s with
-    pages := s.pages.set slot.val page slot.isLt
+    pages := s.pages.commit page
     angle := s.angle + (if first then 2 else s.spin/10)
     spin := s.spin+1
     gap := if bounce then s.gap else s.gap+s.velocity
     velocity := (if bounce then -s.velocity else s.velocity)-1 }
-  let visible := next.pages[display]
+  let visible := (next.pages.latch display).scan
   return (⟨320,200,if spiral then depart visible n else visible,colors⟩,next)
+
+def scene (period : Period .source) : Scene 2146 :=
+  Scene.stateful ({} : State) (draw period)
 
 end Second.Bars

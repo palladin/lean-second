@@ -1,3 +1,4 @@
+import Second.Clock
 import Second.Bytes
 
 namespace Second.Audio
@@ -65,7 +66,7 @@ def schedule (rows : Vector Row count) (initial : Speed) : Array (Beat count) :=
 /-- The stereo driver counts bytes from a common origin, including
     the initial 200-byte countdown before the first tracker tick. -/
 structure DMA where
-  bytes : Nat := 200
+  bytes : Instant .dma := 200
 
 inductive Timing where
   | continuous
@@ -85,12 +86,5 @@ def Song.ofRows (rows : Vector Row count) (speed : Speed) (tempo : { bpm : Nat /
   ⟨rows, speed, tempo, ticks, ⟨schedule rows speed, valid⟩, .continuous⟩
 
 def Song.onDMA (s : Song n) (start : DMA) : Song n := { s with timing := .dma start }
-
-def DMA.byteAt (start : DMA) (song : Song n) (tick : Nat) : Nat :=
-  start.bytes + tick * (100000 / song.tempo.val)
-
-/-- Change tempo without resetting the partially filled DMA cell. -/
-def DMA.after (start : DMA) (song : Song n) (ticks : Fin (song.ticks + 1)) : DMA :=
-  ⟨start.byteAt song ticks.val⟩
 
 end Second.Audio

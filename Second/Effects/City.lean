@@ -1,3 +1,4 @@
+import Second.Display
 import Media
 import Second.Flight.Render
 import Second.Effects.Ice
@@ -33,43 +34,45 @@ private def flash (t : Nat) : Palette :=
   if t ≤ 3896 then colors else
     Vector.ofFn fun i => colors[i+1].map (fun c => Color.dac (c.val+4*(t-3896)))
 
-private def view (i : Fin 1801) : Page := render flight (.replicate _ 255) i
-
-abbrev State := Option (Fin 1801 × Page)
-
-/-- The city begins on the previous logo, changes mode, then draws a
-    fresh pose every other refresh. Cache only the current page. -/
-def scene (logo : Logo.Picture) : Scene 3912 State :=
+private def opening (logo : Logo.Picture) : Scene 296 :=
   let ice := Ice.hold logo
   let mask := bands ice
   let halfway : Pixels 320 400 := mask ++ ice.pixels.extract 64000 128000
-  { start := none
-    step := fun t state =>
-      if t.val < 296 then
-        let age := t.val - 23
-        let pal := dissolve ice age
-        let frame : Frame := if age < 49 then ⟨320,400,ice.pixels,pal⟩
-          else if age ≤ 50 then ⟨320,400,halfway,pal⟩
-          else ⟨320,200,mask,pal⟩
-        (frame,state)
-      else
-        let i : Fin 1801 := ⟨min 1800 ((t.val-296)/2), by omega⟩
-        let page := match state with
-          | some (j,p) => if i == j then p else view i
-          | none => view i
-        (⟨320,200,page,flash t.val⟩,some (i,page)) }
+  Scene.draw fun t =>
+    let age := t.val - 23
+    let pal := dissolve ice age
+    if age < 49 then ⟨320,400,ice.pixels,pal⟩
+    else if age ≤ 50 then ⟨320,400,halfway,pal⟩
+    else ⟨320,200,mask,pal⟩
+
+private def view (i : Fin 1801) : Display.Page .displayed i :=
+  let back := Display.Page.begin i (.replicate _ 255)
+  (back.rasterize fun pixels => render flight pixels i).present
+
+/-- At each boundary the cache holds the pose just displayed. Pose zero
+    is loaded before the first refresh and the last pose stays on screen. -/
+private def pose (t : Fin 3617) : Fin 1801 := ⟨min 1800 ((t.val-1)/2), by omega⟩
+
+private def fly : Scene 3616 :=
+  Scene.indexed (fun t => Display.Page .displayed (pose t)) (view (pose 0)) fun t prior =>
+    let page : Display.Page .displayed (pose t.succ) :=
+      if same : pose t.castSucc = pose t.succ then same ▸ prior
+      else view (pose t.succ)
+    (page.frame (flash (296+t.val)), page)
+
+def scene (logo : Logo.Picture) : Scene 3912 := (opening logo).seq fly
 
 /-- The last two poses occupy four video pages. The new stride reads
     alternating scanlines from them until the logo replaces the image. -/
 private def handoff : Pixels 320 400 :=
-  let previous := view 1799
-  let last := view 1800
+  let previous := (view 1799).scan
+  let last := (view 1800).scan
   Vector.ofFn fun i =>
     let y := i.val/320
     let src := if y < 100 || y ≥ 300 then previous else last
     src[640*(y%100)+i.val%320]
 
-def closing (logo : Logo.Picture) : Scene 630 Unit :=
+def closing (logo : Logo.Picture) : Scene 630 :=
   Scene.draw fun t =>
     let pal := Vector.ofFn fun i : Fin 256 =>
       if i.val ≥ 170 then Color.white

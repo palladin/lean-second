@@ -85,7 +85,7 @@ private def setup : Vector Nat 21 :=
 
 private def cardTicks := 361
 
-def credits : Scene (setup.toList.sum + 21*cardTicks + 4) Unit := Scene.draw fun t => Id.run do
+def credits : Scene (setup.toList.sum + 21*cardTicks + 4) := Scene.draw fun t => Id.run do
   let mut age := t.val
   for i in List.finRange 21 do
     if age < setup[i] then return .black 320 200
@@ -132,7 +132,7 @@ private def gray : Palette := Vector.ofFn fun i =>
 
 /-- Tick three reveals the first scanline. Each following line stays on
     screen for two ticks before the 640×400 viewport moves up one row. -/
-def roll : Scene 23050 Unit := Scene.draw fun t =>
+def roll : Scene 23050 := Scene.draw fun t =>
   if t.val < 2 then .black 320 200
   else if h : 3 ≤ t.val ∧ t.val < 22967 then
     let offset := 640*((t.val-3)/2)

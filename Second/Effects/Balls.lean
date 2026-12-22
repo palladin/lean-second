@@ -17,9 +17,7 @@ structure Particle (steps : Nat) where
   z : Coordinate := .ofScaled 0
   vy : Speed steps := .ofScaled 0
 
-structure State where
-  steps : Nat := 0
-  cloud : Vector (Particle steps) 512
+abbrev Cloud (steps : Nat) := Vector (Particle steps) 512
 
 -- A launch is independent of the simulation step at which it is used.
 private abbrev Launch := Particle 0
@@ -77,8 +75,8 @@ private def launches : Vector (Fin 512 × Launch) 2359 :=
   let path := Vector.ofFn sweep ++ Vector.ofFn ring ++ Vector.ofFn vortex ++ spray
   path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (88+i)), p)
 
-private def inject (age : Nat) (cloud : Vector (Particle n) 512) : Vector (Particle n) 512 :=
-  match launches[age]? with
+private def inject (cloud : Cloud n) : Cloud n :=
+  match launches[n]? with
   | none => cloud
   | some (slot, p) =>
     let fresh : Particle n := { p with vy := p.vy.widen _ _ (by omega) (by omega) }
@@ -175,25 +173,22 @@ private def camera (age : Nat) : Angle :=
   let distance := (groups + 1) * (32 * groups + spin % 64)
   .ofSteps (base - distance)
 
-private def draw (tick : Fin 2580) (state : State) : Frame × State :=
-  let colors := lighting tick.val
-  if tick.val < 130 then (⟨320, 200, floor, colors⟩, state)
-  else
-    let age := tick.val - 130
-    let cloud := inject age state.cloud
-    let angle := camera age
+/-- The simulation clock starts after the lead-in. Each bounce grows
+    the velocity bound by exactly one step of the gravity budget. -/
+def simulation : Scene 2450 :=
+  Scene.indexed (fun t => Cloud t.val) (.replicate _ {}) fun t state =>
+    let angle := camera t.val
     let c := Trig.coefficient (Trig.cos angle)
     let s := Trig.coefficient (Trig.sin angle)
-    let gravity : Gravity := .ofScaled (3 - ((age+1)/32 - 59) : Nat)
-    let (next, page) := (cloud.mapM (stepParticle c s gravity)).run floor
-    (⟨320, 200, page, colors⟩, ⟨state.steps+1, next⟩)
+    let gravity : Gravity := .ofScaled (3 - ((t.val+1)/32 - 59) : Nat)
+    let (next, page) := ((inject state).mapM (stepParticle c s gravity)).run floor
+    (⟨320, 200, page, lighting (130+t.val)⟩, next)
 
-def scene : Scene 2580 State :=
-  ⟨{ cloud := .replicate _ {} }, draw⟩
+def scene : Scene 2580 :=
+  let lead : Scene 130 := Scene.draw fun t => ⟨320, 200, floor, lighting t.val⟩
+  lead.seq simulation
 
 /-- The water cue arrives as soon as the white flash has faded to black. -/
-def complete : Scene 2572 State where
-  start := scene.start
-  step t := scene.step (t.castLE (by decide))
+def complete : Scene 2572 := scene.take 2572
 
 end Second.Balls

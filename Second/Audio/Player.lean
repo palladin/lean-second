@@ -24,9 +24,9 @@ structure Voice where
 
 structure Player where
   voices : Vector Voice 8 := .replicate _ {}
-  beat : Nat := 0         -- next tracker tick
-  remaining : Nat := 0    -- source pairs left until that tick
-  phase : DMA.Phase := 0     -- fractional source pair at the next output sample
+  beat : Instant .tracker := 0
+  remaining : Duration .source := 0
+  phase : DMA.Phase := 0  -- fractional source pair at the next output sample
 
 namespace Voice
 
@@ -183,91 +183,88 @@ private def render (v : Voice) (mixer : Mixer α) (n : Nat) : Voice × Vector α
 
 end Voice
 
-private def Song.sourceBoundary (song : Song rowCount) (tick : Nat) : Nat :=
+private def Song.sourceBoundary (song : Song rowCount) (tick : Instant .tracker) : Instant .source :=
   match song.timing with
-  | .continuous => tick * sampleRate * 5 / (song.tempo.val * 2)
-  | .dma start =>
-    -- STMIK rounds the cumulative request to 64-byte cells with a
-    -- two-byte guard. One stereo pair occupies two bytes.
-    32 * ((start.byteAt song tick + 65) / 64)
+  | .continuous => ⟨tick.val * sampleRate * 5 / (song.tempo.val * 2)⟩
+  | .dma start => DMA.sourceAt (start.byteAt song tick)
 
-/-- Convert an absolute tracker boundary to output pairs, rounding down. -/
-def Song.boundary (song : Song rowCount) (tick : Nat) : Nat :=
-  let n := song.sourceBoundary tick
+def Song.boundary (song : Song rowCount) (tick : Instant .tracker) : Instant .output :=
+  let pos := song.sourceBoundary tick
   match song.timing with
-  | .continuous => n
-  | .dma _ => DMA.outputAt n
+  | .continuous => ⟨pos.val⟩
+  | .dma _ => DMA.outputAt pos
 
-def Song.duration (song : Song rowCount) : Nat :=
-  song.boundary song.ticks
+def Song.endTime (song : Song rowCount) := song.boundary ⟨song.ticks⟩
 
 namespace Player
 
 private def advance (player : Player) (song : Song rowCount) : Player :=
   let t := player.beat
-  let voices := if h : t < song.ticks then
-      let beat := song.beats[t]
+  let voices := if h : t.val < song.ticks then
+      let beat := song.beats[t.val]
       Vector.zipWith (fun v e => v.advance e beat.phase.val song.timing) player.voices song.rows[beat.row]
     else .replicate _ {}
-  { player with voices, beat := t+1, remaining := song.sourceBoundary (t+1) - song.sourceBoundary t }
+  let remaining := (song.sourceBoundary t.next).since (song.sourceBoundary t)
+  { player with voices, beat := t.next, remaining }
 
 /-- Enter a chapter at the same sample as sequential playback. Skipped
     voices advance arithmetically without reading or mixing their PCM. -/
-def seek (song : Song rowCount) (sample : Nat) : Player := Id.run do
-  let (position,phase) : Nat × DMA.Phase := match song.timing with
-    | .continuous => (sample,0)
+def seek (song : Song rowCount) (sample : Instant .output) : Player := Id.run do
+  let (position,phase) : Instant .source × DMA.Phase := match song.timing with
+    | .continuous => (⟨sample.val⟩,0)
     | .dma _ => DMA.position sample
   let onset := song.sourceBoundary 0
-  let mut p : Player := { remaining := onset - position, phase }
-  let mut left := position - onset
+  let mut p : Player := { remaining := onset.since position, phase }
+  let mut left := (position.since onset).val
   for _ in [:song.ticks] do
     if left == 0 then break
     p := p.advance song
-    let take := min left (min p.remaining (sampleRate*5/2))
+    let take := min left (min p.remaining.val (sampleRate*5/2))
     let count : BoundedFixed .scalar 0 0 (sampleRate*5/2 : Nat) := .ofScaled take
     let voices := p.voices.map fun v =>
       { v with cursor := v.cursor + (v.stride.scale count).toNat }
-    p := { p with voices, remaining := p.remaining - take }
+    p := { p with voices, remaining := ⟨p.remaining.val - take⟩ }
     left := left - take
   return p
 
 /-- Split the mix at each tracker event on the source clock. -/
-private def mix (player : Player) (song : Song rowCount) (mixer : Mixer α) (count : Nat) :
-    Vector Stereo count × Player := Id.run do
+private def mix (player : Player) (song : Song rowCount) (mixer : Mixer α) (length : Duration .source) :
+    Vector Stereo length.val × Player := Id.run do
+  let count := length.val
   let mut out : Vector Stereo count := Vector.replicate count ⟨0, 0⟩
   let mut p := player
   let mut first := 0
   for _ in [:count] do
     if first == count then break
     if p.remaining == 0 then p := p.advance song
-    let stop := min count (first + p.remaining)
+    let stop := min count (first + p.remaining.val)
     let rendered := p.voices.map (·.render mixer (stop - first))
     let voices := rendered.map Prod.fst
     let tracks := rendered.map Prod.snd
     for h : i in [:stop - first] do
       let sample := mixer.combine tracks ⟨i, h.upper⟩
       out := out.set (first + i) sample (by have : i < stop - first := h.upper; omega)
-    p := { p with voices, remaining := p.remaining - (stop - first) }
+    p := { p with voices, remaining := ⟨p.remaining.val - (stop - first)⟩ }
     first := stop
   return (out, p)
 
 /-- Interpolation can read across the next block boundary. Preview two
     pairs from the next state without consuming them. Seeking reconstructs
     the same fractional position from the absolute output sample. -/
-def render (player : Player) (song : Song rowCount) (tick : Nat) (gain : Fade := .ofScaled 128) :
-    Block tick × Player :=
+def render (player : Player) (song : Song rowCount) (tick : Instant .video) (gain : Fade := .ofScaled 128) :
+    Block tick.val × Player :=
   let count := samplesIn tick
   match song.timing with
   | .continuous =>
-    let (out,next) := player.mix song (Mixer.continuous gain) count
+    let (out,next) := player.mix song (Mixer.continuous gain) ⟨count.val⟩
     (⟨out⟩,next)
   | .dma _ =>
     let mixer := Mixer.dma gain
-    let stop := player.phase.val + DMA.step*count
-    let (pcm,next) := player.mix song mixer (stop/DMA.unit)
+    let advanceBy := DMA.advance player.phase count
+    let (pcm,next) := player.mix song mixer advanceBy.1
     let (ahead,_) := next.mix song mixer 2
     let out := Mixer.resample count player.phase (pcm ++ ahead)
-    (⟨out⟩,{ next with phase := Fin.ofNat DMA.unit stop })
+    (⟨out⟩,{ next with phase := advanceBy.2 })
 
 end Player
 end Second.Audio

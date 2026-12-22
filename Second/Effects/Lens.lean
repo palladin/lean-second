@@ -88,7 +88,7 @@ private def refract (p : Zoom.Portrait) (source : Vector UInt8 65536) (i : Fin 7
         out := out.set dest (pixel ||| sample.bank) fits
   return out
 
-def scene (p : Zoom.Portrait) : Scene 3185 Unit :=
+def scene (p : Zoom.Portrait) : Scene 3185 :=
   let palette := tint p.palette Media.lensHeader
   -- The segment tail holds a second copy of the last 1,536 visible pixels.
   let source := p.page ++ p.page.extract 62464 64000
@@ -98,6 +98,6 @@ def scene (p : Zoom.Portrait) : Scene 3185 Unit :=
     else if t.val < 1185 then
       let i : Fin 715 := ⟨min 714 (t.val - 462),by omega⟩
       ⟨320,200,refract p source i,highlights palette i.val⟩
-    else (rotation.step ⟨t.val-1185, by omega⟩ ()).1
+    else rotation.frameAt ⟨t.val-1185, by omega⟩
 
 end Second.Lens

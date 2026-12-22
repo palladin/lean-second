@@ -122,9 +122,8 @@ private def display (s : State) (tick : Nat) : Pixels 320 400 := Id.run do
 
 /-- DDSTARS is independent of the show clock. Use the reference player's
     finite window for both interactive playback and headless rendering. -/
-def scene : Scene 8000 State where
-  start := start
-  step t s :=
+def scene : Scene 8000 :=
+  Scene.stateful start fun t s =>
     let frame := t.val+1
     let output : Frame := ⟨320,400,display s t.val,colors t.val⟩
     let state := if frame == 1500 then {s with waiting := 1024} else s

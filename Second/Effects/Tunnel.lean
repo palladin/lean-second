@@ -77,7 +77,8 @@ private def draw (g : Geometry) (t : Fin 1061) (state : State) : Frame × State 
   let (trails, pixels) := (history.mapIdxM ring).run page
   (⟨320, 200, pixels, palette⟩, pixels, trails)
 
-def scene (path : Bytes (2*(4097+2049))) (points : Bytes (138*64*4)) : Scene 1061 State :=
-  ⟨(.replicate _ 0, .replicate _ (.replicate _ none)), draw (geometry path points)⟩
+def scene (path : Bytes (2*(4097+2049))) (points : Bytes (138*64*4)) : Scene 1061 :=
+  Scene.stateful ((.replicate _ 0, .replicate _ (.replicate _ none)) : State)
+    (draw (geometry path points))
 
 end Second.Tunnel

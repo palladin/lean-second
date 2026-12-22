@@ -62,9 +62,11 @@ The [timeline](Second/Show.lean) places all 19 chapters on the same clock. A par
 
 ## Timing and playback
 
-A [scene](Second/Scene.lean) receives a local tick in `Fin ticks` and returns a frame and its next state. [Timeline composition](Second/Timeline.lean) places the scenes and their chapter boundaries together. A seek can jump directly to a stateless effect. For a stateful effect it replays just the active chapter up to the requested tick.
+A [scene](Second/Scene.lean) with `n` frames has `n + 1` state boundaries. Frame `t` consumes `State t.castSucc` and produces `State t.succ`. The [timeline](Second/Timeline.lean) keeps only the active scene’s state. A cut starts the next scene at local zero. Seeking jumps directly to a drawing or replays just the active simulation up to the requested boundary.
 
-The [score](Second/Soundtrack.lean) and video must cover the same interval. At tick `t` the [sample boundary](Second/Time.lean) is `⌊48000000 × t / 70086⌋`. Using absolute boundaries keeps the fractional part of a sample from accumulating at cuts. A complete pass produces **47,259,652 stereo sample pairs** at 48 kHz.
+The [particles](Second/Effects/Balls.lean) spend 130 refreshes on the lead-in. Each simulated step then widens the allowed velocity range by three units of the stored integer. The [city](Second/Effects/City.lean) can reuse a displayed page when its pose matches the next frame. The [bars](Second/Effects/Bars.lean) write one page while scanning another. The [page types](Second/Display.lean) track the drawing, ready and displayed phases and preserve the write address through rasterization.
+
+The [clocks](Second/Clock.lean) distinguish video refreshes, tracker ticks, DMA bytes, source stereo pairs and output stereo pairs. Each clock has separate types for an instant and a duration. At video tick `t` the output boundary is `⌊48000000 × t / 70086⌋`. A [block](Second/Time.lean) contains exactly the difference between adjacent boundaries. This keeps fractional samples from accumulating at cuts. A complete pass produces **47,259,652 stereo sample pairs** at 48 kHz.
 
 | Ticks, end excluded | Music |
 | --- | --- |
@@ -76,9 +78,9 @@ The [score](Second/Soundtrack.lean) and video must cover the same interval. At t
 
 The [tracker](Second/Audio/Player.lean) reads the eight channels in Lean. The opening uses the retail player's 120 BPM override of the 125 BPM file header. The [starfield](Second/Effects/Stars.lean) starts at order 70 of `MUSIC0.S3M`. The short cut uses the continuous sample clock and plays only `MUSIC1.S3M`.
 
-The [mixer](Second/Audio/Mixer.lean) models the stereo Sound Blaster path for the full show and the starfield. It mixes four voices per side, saturates to eight bits and interpolates to 48 kHz. A Q18 step incorporates the fractional sampling rate of the 44.1 kHz recording. The native output device runs at 48 kHz.
+The [mixer](Second/Audio/Mixer.lean) models the stereo Sound Blaster path for the full show and the starfield. It mixes four voices per side, saturates to eight bits and interpolates to 48 kHz. The [DMA clock](Second/Audio/DMA.lean) expresses the recording mixer’s 44.1 kHz rate as a Q18 step on the 48 kHz output clock. Seeking and streaming use the same conversion. The bars use it to pick the first refresh after each group of eight tracker rows. Their period must span a positive, whole number of stereo pairs. At 130 BPM those 24 tracker ticks span 18,456 DMA bytes, or 9,228 pairs.
 
-The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs past the DMA origin. The tracker changes modules after 5,248 and 19,299 ticks of the respective outgoing modules. Each change preserves the unfinished 64-byte buffer cell. A [cue](Second/Audio/Score.lean) checks that the song covers its interval. Seeking restores the tracker position and the interpolation phase from the same absolute sample count.
+The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs past the DMA origin. The tracker changes modules after 5,248 and 19,299 ticks of the respective outgoing modules. Each change preserves the unfinished 64-byte buffer cell. Each [cue](Second/Audio/Score.lean) checks that the song covers its interval. The score and video must end at the same tick.
 
 [Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports. The [tests](Tests.lean) compare each chapter's audio with the corresponding slice of a continuous render and check frame and sample agreement across selected cuts.
 

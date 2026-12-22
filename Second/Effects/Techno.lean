@@ -61,7 +61,7 @@ private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
       pixels := pixels.set (320*y+x) p (by omega)
   return pixels
 
-private def rings (picture : Bytes 24000) (mask : Bytes 8000) : Scene 1261 Unit :=
+private def rings (picture : Bytes 24000) (mask : Bytes 8000) : Scene 1261 :=
   let (base, overlay) := maps picture mask
   let center : Pixels 320 200 := Vector.ofFn fun i =>
     base.get ⟨640*(100+i.val/320) + 160 + i.val%320, by omega⟩
@@ -80,13 +80,10 @@ private def rings (picture : Bytes 24000) (mask : Bytes 8000) : Scene 1261 Unit 
       let pal := (interference (n-9)).map (Color.blend .white flash)
       ⟨320, 200, if n == 0 then first else scan base overlay n, pal⟩
 
-def scene (picture : Bytes 24000) (mask : Bytes 8000) (troll : Logo.Picture) :
-    Scene 4006 Bars.State :=
-  let opening := rings picture mask
-  { start := {}
-    step := fun t state =>
-      if h : t.val < 1261 then ((opening.step ⟨t.val,h⟩ ()).1,state)
-      else if h : t.val < 3407 then Bars.draw ⟨t.val-1261,by omega⟩ state
-      else (PanicEnd.entrance troll ⟨t.val-3407,by omega⟩,state) }
+def scene (picture : Bytes 24000) (mask : Bytes 8000) (troll : Logo.Picture)
+    (period : Period .source) : Scene 4006 :=
+  (rings picture mask)
+    |>.seq (Bars.scene period)
+    |>.seq (Scene.draw (PanicEnd.entrance troll))
 
 end Second.Techno

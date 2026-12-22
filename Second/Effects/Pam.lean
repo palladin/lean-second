@@ -65,9 +65,8 @@ abbrev State := Page × Page
 
 /-- The landing pad stays visible through the lead-in. The projector
     advances every fourth tick and uses the first 40 of the 42 packets. -/
-def scene (art : Art) (landing : Frame) : Scene 379 State where
-  start := (.replicate _ 0, .replicate _ 0)
-  step t pages :=
+def scene (art : Art) (landing : Frame) : Scene 379 :=
+  Scene.stateful ((.replicate _ 0, .replicate _ 0) : State) fun t pages =>
     if t.val < 196 then (landing, pages) else
     let next := if h : 200 ≤ t.val ∧ t.val ≤ 356 ∧ t.val%4 = 0 then
         let packet := art.packets.get ⟨(t.val-200)/4, by omega⟩

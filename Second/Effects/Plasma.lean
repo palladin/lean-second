@@ -121,7 +121,7 @@ private def oscillators (t : Nat) : Phase × Phase :=
   else if t < 2149 then layers 1 (t-1114)
   else layers 2 (t-2149)
 
-private def fields (tables : Tables) : Scene 2714 Unit :=
+private def fields (tables : Tables) : Scene 2714 :=
   let ramps := fades tables
   let white : Frame := ⟨320,200,.replicate _ 0,.replicate _ .white⟩
   Scene.draw fun tick =>
@@ -140,7 +140,7 @@ private def fields (tables : Tables) : Scene 2714 Unit :=
       let pixels := field tables top (2*(t%2)) (oscillators t)
       ⟨320,400,pixels,ramps[min 191 k]'(by omega)⟩
 
-def scene (tables : Tables) (coefficients : Bytes 2048) : Scene 4718 (Unit × Cube.State) :=
+def scene (tables : Tables) (coefficients : Bytes 2048) : Scene 4718 :=
   (fields tables).seq (Cube.scene coefficients)
 
 end Second.Plasma

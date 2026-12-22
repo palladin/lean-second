@@ -15,9 +15,13 @@ def intro := Intro.song.onDMA opening
 def mainTrack := Embedded.song.onDMA middle
 def reprise := Reprise.song.onDMA ending
 
+/-- The bars flash every eight rows at three tracker ticks per row.
+    The driver writes two bytes for each stereo pair. -/
+def barPeriod : Period .source := DMA.pairPeriod (mainTrack.dmaBytes 24)
+
 /-- The first video refresh is 2,212 source pairs past the DMA origin
     in the retail run. Every cue uses this same absolute sample clock. -/
-private def position (t : Nat) := DMA.outputAt 2212 + sampleAt t
+private def position (t : Instant .video) := DMA.outputAt 2212 + samplesBetween 0 t
 
 def full : Score 0 69005 :=
   let first := Score.cue 0 7648 intro (position 0)

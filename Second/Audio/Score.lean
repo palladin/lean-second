@@ -12,16 +12,16 @@ structure Score (first stop : Nat) where
 
 namespace Score
 
-/-- The offset is measured in stereo pairs within the source module.
+/-- The offset is the module position on the output clock.
     Subtract absolute clock endpoints so a cue keeps the global rounding phase. -/
-def cue (first stop : Nat) (song : Song rows) (offset : Nat := 0)
+def cue (first stop : Nat) (song : Song rows) (offset : Instant .output := 0)
     (gain : Fin stop → Fade := fun _ => .ofScaled 128)
     (ordered : first ≤ stop := by decide)
-    (_covers : offset + samplesBetween first stop ≤ song.duration := by decide +kernel) :
+    (_covers : (offset + samplesBetween ⟨first⟩ ⟨stop⟩).val ≤ song.endTime.val := by decide +kernel) :
     Score first stop where
   ordered := ordered
-  start t := Player.seek song (offset + samplesBetween first t)
-  step t _ hi p := p.render song t (gain ⟨t,hi⟩)
+  start t := Player.seek song (offset + samplesBetween ⟨first⟩ ⟨t⟩)
+  step t _ hi p := p.render song ⟨t⟩ (gain ⟨t,hi⟩)
 
 def rest (first stop : Nat) (ordered : first ≤ stop := by decide) : Score first stop where
   ordered := ordered

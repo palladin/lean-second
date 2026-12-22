@@ -10,11 +10,11 @@ def Recording (capture : Bool) (samples : Nat) : Type :=
 
 structure Report (capture : Bool) (first now : Nat) extends Progress first now where
   last : Option Frame
-  audio : Recording capture samples
+  audio : Recording capture samples.val
   peak : Nat
 
 def Report.pcm (r : Report capture first stop) (enabled : capture = true := by rfl) :
-    Bytes (r.samples * 4) := by
+    Bytes (r.samples.val * 4) := by
   subst capture
   exact r.audio
 

@@ -11,7 +11,7 @@ namespace Second.SDL
 private def live (mute : Bool) : Interpreter (OptionT IO) (Progress first) where
   present clock frame audio := OptionT.mk do
     let pcm := if mute then ByteArray.empty else pcmBytes audio
-    let accepted ← present clock.samples.toUInt64 frame.width.toUInt32 frame.height.toUInt32 frame.rgb pcm
+    let accepted ← present clock.samples.val.toUInt64 frame.width.toUInt32 frame.height.toUInt32 frame.rgb pcm
     return if accepted then some (clock.advance audio) else none
 
 def run (mute fullscreen : Bool) (program : Program Unit first stop) :

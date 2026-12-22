@@ -142,6 +142,6 @@ private def draw (art : Art) (t : Fin 5539) : Frame := Id.run do
       out := out.set i.val (out.get i ||| mask) i.isLt
   return ⟨320, 400, out, palette art t.val light⟩
 
-def scene (art : Art) : Scene 5539 Unit := Scene.draw (draw art)
+def scene (art : Art) : Scene 5539 := Scene.draw (draw art)
 
 end Second.Alku

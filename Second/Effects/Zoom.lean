@@ -83,7 +83,7 @@ private def texture (page : Pixels 320 200) : Texture :=
     page.get ⟨y.val*320 + x, by omega⟩
 
 /-- The rotating finale of LNSZOOM. The presenter doubles both axes. -/
-def scene (p : Portrait) : Scene 2000 Unit :=
+def scene (p : Portrait) : Scene 2000 :=
   let normal := texture p.page
   let turned := quarterTurn normal
   Scene.draw fun t =>

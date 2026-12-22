@@ -39,13 +39,13 @@ private def parse (opts : Options) : List String → Except String Options
   | "--wav" :: path :: rest => parse { opts with check := true, wave := some path } rest
   | bad :: _ => .error s!"unknown or incomplete argument '{bad}'\n{usage}"
 
-private def select (timeline : Timeline n σ) : Option String → Except String (Chapter n)
+private def select (timeline : Timeline n) : Option String → Except String (Chapter n)
   | none => .ok timeline.all
   | some name => match timeline.find? name with
     | some chapter => .ok chapter
     | none => .error s!"unknown part '{name}', see --list"
 
-private def run (demo : Show n σ) (opts : Options) : IO Unit := do
+private def run (demo : Show n) (opts : Options) : IO Unit := do
   let timeline := demo.timeline
   if opts.list then
     for part in timeline.chapters do

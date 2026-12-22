@@ -95,9 +95,8 @@ private def point (colors : Palette) (age : Nat) : Frame :=
   let page : Pixels 320 200 := .replicate _ 0
   ⟨320,200,page.set 32160 1,colors.set 1 (.gray pulse)⟩
 
-def scene (pic : Logo.Picture) : Scene 440 Memory where
-  start := prepare pic
-  step t mem := Id.run do
+def scene (pic : Logo.Picture) : Scene 440 :=
+  Scene.stateful (prepare pic) fun t mem => Id.run do
     let pal := colors pic
     if t.val ≥ 61 then return (point pal (t.val-61),mem)
     let heights : Vector (Fin 33) 11 := #v[32,26,21,17,14,11,9,7,5,4,3]

@@ -1,6 +1,6 @@
 import Second.Fixed
 import Second.Time
-import Second.Audio.Song
+import Second.Audio.DMA
 
 namespace Second.Audio
 
@@ -12,22 +12,6 @@ structure Mixer (Signal : Type) where
   silent : Signal
   weight : Fin 65 → UInt8 → Signal
   combine : {n : Nat} → Vector (Vector Signal n) 8 → Fin n → Stereo
-
-namespace DMA
-
-/-- The captured device consumes 20 kHz pairs through a 44.1 kHz Q14
-    mixer. Express that same rate directly on our 48 kHz output clock.
-    The reduced ratio is 109221/262144, so Q18 represents it exactly. -/
-abbrev unit := 262144
-abbrev Phase := Fin unit
-def step := (20000 * 16384 / 44100) * 44100 * 16 / sampleRate
-
-def outputAt (pairs : Nat) := pairs * unit / step
-
-def position (samples : Nat) : Nat × Phase :=
-  (samples*step/unit, Fin.ofNat unit (samples*step))
-
-end DMA
 
 namespace Mixer
 
@@ -88,15 +72,15 @@ private def interpolate (a b : Int16) (phase : DMA.Phase) : Int16 :=
       (by unfold DMA.unit at *; omega) (by unfold DMA.unit at *; omega)
   result.toInt16.whole
 
-def resample (count : Nat) (phase : DMA.Phase)
-    (source : Vector Stereo ((phase.val + DMA.step*count)/DMA.unit + 2)) : Vector Stereo count :=
+def resample (count : Duration .output) (phase : DMA.Phase)
+    (source : Vector Stereo ((DMA.advance phase count).1.val + 2)) : Vector Stereo count.val :=
   Vector.ofFn fun i =>
     let pos := phase.val + DMA.step*i.val
     let f := Fin.ofNat DMA.unit pos
-    have limit : pos / DMA.unit ≤ (phase.val + DMA.step*count) / DMA.unit :=
+    have limit : pos / DMA.unit ≤ (phase.val + DMA.step*count.val) / DMA.unit :=
       Nat.div_le_div_right (Nat.add_le_add_left (Nat.mul_le_mul_left _ (Nat.le_of_lt i.isLt)) _)
-    let a := source[pos/DMA.unit]
-    let b := source[pos/DMA.unit+1]
+    let a := source[pos/DMA.unit]' (by simp only [DMA.advance]; omega)
+    let b := source[pos/DMA.unit+1]' (by simp only [DMA.advance]; omega)
     ⟨interpolate a.left b.left f,interpolate a.right b.right f⟩
 
 end Mixer

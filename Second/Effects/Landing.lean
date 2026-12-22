@@ -30,7 +30,7 @@ private def schedule := Vector.ofFn visible
 /-- The order 11 cue arrives at local tick 1033. After the page lead,
     pose numbers are one-based. The final refresh clears the moving layer,
     leaving the same landing pad that PAM inherits. -/
-def scene (hangar : Animation .landing) (pad : Page) (colors : Palette) : Scene 1555 Unit :=
+def scene (hangar : Animation .landing) (pad : Page) (colors : Palette) : Scene 1555 :=
   let still : Frame := ⟨320, 200, pad, colors⟩
   Scene.draw fun t =>
     if h : 1049 < t.val ∧ t.val < 1554 then

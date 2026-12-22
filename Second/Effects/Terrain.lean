@@ -131,9 +131,8 @@ private def draw (state : State) (n : Nat) : State := Id.run do
   let move (p : UInt16) (d : Int) := p + ((d.tdiv 256)*4).toInt16.toUInt16
   return ⟨heights,page,angle,move state.x fx,move state.y fy⟩
 
-def scene : Scene 2060 State where
-  start := {}
-  step t state :=
+def scene : Scene 2060 :=
+  Scene.stateful ({} : State) fun t state =>
     let clock := t.val-26
     let next := if clock > 0 && clock ≤ 2004 && clock%3 == 0 then draw state (clock/3) else state
     (⟨320,200,next.page,palette⟩,next)

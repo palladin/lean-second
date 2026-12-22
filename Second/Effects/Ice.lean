@@ -88,7 +88,7 @@ private def deform (picture : Logo.Picture) (top bottom : Int) : Pixels 320 400 
 def hold (picture : Logo.Picture) : Logo.Picture :=
   ⟨deform picture 0 400, (PanicEnd.colors picture).set 64 .black⟩
 
-def scene (picture : Logo.Picture) : Scene 785 Unit :=
+def scene (picture : Logo.Picture) : Scene 785 :=
   let still := hold picture
   Scene.draw fun t =>
     let (a, b) := bounds t.val

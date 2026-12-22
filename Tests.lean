@@ -137,7 +137,7 @@ private def fullVolume : IO Unit := do
       cursor := .literal (2^72 + 32768), stride := .ofScaled (3*65536) (by decide) (by decide) }
   let render (l r : UInt8) (fade : Audio.Fade) (dma : Bool) :=
     let voices := Vector.ofFn fun i : Fin 8 => voice (if i.val % 2 == 0 then l else r)
-    let player : Audio.Player := { voices, remaining := samplesIn 0 }
+    let player : Audio.Player := { voices, remaining := ⟨(samplesIn 0).val⟩ }
     let silent := Audio.Song.ofRows #v[] ⟨3, by decide⟩ ⟨130, by decide⟩ 0 (by native_decide)
     player.render (if dma then silent.onDMA {} else silent) 0 fade
   let check (l r : UInt8) (fade : Audio.Fade) (left right : Int16) := do
@@ -151,7 +151,7 @@ private def fullVolume : IO Unit := do
   let (loud, next) := render 0 255 (.ofScaled 128) true
   expect (loud.toArray.all fun s => s.left == 32512 && s.right == -32768)
     "DMA lane order and eight-bit saturation"
-  expect (next.phase.val == 109221 * samplesIn 0 % 262144) "20 to 48 kHz resampling phase"
+  expect (next.phase.val == 109221 * (samplesIn 0).val % 262144) "20 to 48 kHz resampling phase"
   let (quiet, _) := render 0 255 (.ofScaled 0) true
   expect (quiet.toArray.all (· == ⟨0,0⟩)) "zero master volume"
   let ramp : Vector Stereo 4 := #v[⟨-120,120⟩,⟨0,0⟩,⟨120,-120⟩,⟨240,-240⟩]
@@ -250,92 +250,80 @@ private def checkVisuals : IO Unit := do
   expect (Pixels.atXY marked 1 2 == 17 && Pixels.plot marked (-1) 1 99 == marked)
     "signed pixel clipping"
   let t := shortDemo.timeline
-  let first := (t.video.step 0 t.video.start).1
+  let first := t.video.frameAt 0
   expect (first.palette.toArray.all (· == Color.white)) "opening flash"
-  let (tunnel, _) := t.video.step 534 t.video.start
+  let tunnel := t.video.frameAt 534
   expect (tunnel.height == 200 && tunnel.pixels.toArray.all (· == 0)) "tunnel starts at local zero"
   expect (tunnel.palette[128] == Color.gray 38 && tunnel.palette[132] == Color.black)
     "tunnel grey ramp"
-  let (dark, trail) := s.tunnel.step 19 s.tunnel.start
+  let (dark, trail) := s.tunnel.step 19 (s.tunnel.stateAt 19)
   let (ring, _) := s.tunnel.step 20 trail
   expect (dark.pixels.toArray.all (· == 0) &&
           (ring.pixels.toArray.filter (· == 126)).size == 64) "first visible tunnel ring"
   let face := Lens.scene s.portrait
-  let still := (face.step 250 ()).1
+  let still := face.frameAt 250
   expect (still.pixels.toArray == AssetCompiler.portrait.pixels.toArray) "artist portrait on screen"
   -- The development EXB file has the same palette but lacks the forehead star.
   let atPoint := Pixels.atXY s.portrait.page
   expect (atPoint 166 49 == 9 && atPoint 145 62 == 11 && atPoint 185 62 == 12 &&
           atPoint 153 80 == 15 && atPoint 177 80 == 15) "retail pentagram"
-  let lensFrame (t : Fin 3185) := (face.step t ()).1
+  let lensFrame := face.frameAt
   expect ((lensFrame 1184).rgb == still.rgb && (lensFrame 1185).rgb.data.all (· == 0) &&
           (lensFrame 1186).rgb.data.all (· == 255) && (lensFrame 1188).palette[0] == Color.gray 60)
     "portrait hold, blank retrace and rotation flash"
-  let zoom := ((Zoom.scene s.portrait).step 37 ()).1
-  expect (zoom.rgb == (face.step (1185+37) ()).1.rgb) "short and full zoom share the portrait"
+  let zoom := (Zoom.scene s.portrait).frameAt 37
+  expect (zoom.rgb == (face.frameAt (1185+37)).rgb) "short and full zoom share the portrait"
   expect (zoom.width == 160 && zoom.height == 100 && zoom.rgb.size == 48000)
     "native zoom raster"
-  let mut particles := Balls.scene.start
-  for h : i in [:630] do
-    particles := (Balls.scene.step ⟨i, by have : i < 630 := h.upper; omega⟩ particles).2
-  let orbit := particles.cloud[75]
-  expect (particles.steps == 500 && orbit.x.toInt32 == .literal 14080 &&
+  let particles : Balls.Cloud 500 := Balls.simulation.stateAt 500
+  let orbit := particles[75]
+  expect (orbit.x.toInt32 == .literal 14080 &&
           orbit.z.toInt32 == .literal 0 && orbit.y.toInt16 == .literal 3743) "first orbit launch"
   -- Starting with an empty cloud isolates the launch at one local tick.
-  let launch (age : Fin 2450) := (Balls.scene.step ⟨130 + age.val, by omega⟩ Balls.scene.start).2
-  let vortex := (launch 899).cloud[289]
+  let launch (age : Fin 2450) : Balls.Cloud (age.val+1) :=
+    (Balls.simulation.step age (.replicate _ {})).2
+  let vortex := (launch 899)[289]
   expect (vortex.y.toInt16 == .literal 7703) "first vortex launch"
-  let scattered := (launch 1699).cloud[251]
+  let scattered := (launch 1699)[251]
   expect (scattered.x.toInt16 == .literal (-14776) && scattered.z.toInt16 == .literal (-12562))
     "first scatter launch"
-  let emitted (age : Fin 2450) := (launch age).cloud.toArray.any fun p =>
+  let emitted (age : Fin 2450) := (launch age).toArray.any fun p =>
     p.x.toInt16 != .literal 0 || p.z.toInt16 != .literal 0
   expect (emitted 2358 && !emitted 2359) "final launch before the particle fade"
-  let last := (t.video.step 6614 t.video.start).1
+  let last := t.video.frameAt 6614
   expect (last.palette.toArray.all (· == Color.black)) "final fade"
 
-  let moving {n : Nat} {σ : Type} (scene : Scene n σ) (a b : Fin n) (label : String) := do
-    let x := (scene.step a scene.start).1.rgb
-    let y := (scene.step b scene.start).1.rgb
-    expect (x != y && x.data.any (· != 0) && y.data.any (· != 0)) label
-  let motion {n : Nat} {σ : Type} (scene : Scene n σ) (a b : Fin n) (label : String)
+  let moving {n : Nat} (scene : Scene n) (a b : Fin n) (label : String)
       (check : Frame → Bool := fun _ => true) := do
-    let mut state := scene.start
-    let mut previous := ByteArray.empty
-    for h : i in [:b.val+1] do
-      have : i < b.val+1 := h.upper
-      let (frame, next) := scene.step ⟨i, by omega⟩ state
-      if i == a.val then previous := frame.rgb
-      if i == b.val then
-        let now := frame.rgb
-        expect (previous != now && previous.data.any (· != 0) && now.data.any (· != 0)) label
-        expect (check frame) label
-      state := next
-  let wipe := (s.glenz.step 480 s.glenz.start).1
+    let x := (scene.frameAt a).rgb
+    let frame := scene.frameAt b
+    let y := frame.rgb
+    expect (x != y && x.data.any (· != 0) && y.data.any (· != 0) && check frame) label
+  let wipe := s.glenz.frameAt 480
   expect (wipe.palette[255] == Color.black && wipe.pixels.toArray[0]? == some 255)
     "black edges on the title wipe"
-  motion s.glenz 1220 2107 "both glass solids overlap" fun f =>
+  moving s.glenz 1220 2107 "both glass solids overlap" fun f =>
     f.pixels.toArray.any fun p => p ≥ 16 && p%16 != 0
-  let rings (t : Fin 4006) := (s.techno.step t s.techno.start).1.palette
+  let rings (t : Fin 4006) := (s.techno.frameAt t).palette
   expect ((rings 191).toArray.all (· == Color.white)) "rings fade to white"
   expect (rings 277 == rings 286 && rings 286 != rings 287) "palette follows the pan"
   moving s.techno 327 1000 "EGA interference"
-  motion s.techno 1733 2890 "rotating bars"
+  moving s.techno 1733 2890 "rotating bars"
   moving s.techno 3500 3700 "troll enters"
-  motion s.panic 0 3 "CRT collapse"
+  moving s.panic 0 3 "CRT collapse"
   moving Scroll.forest 420 1310 "mountain text projection"
   moving Scroll.water 950 1500 "water text projection"
   moving face 18 814 "wipe and refracting lens"
   moving s.plasma 342 1181 "plasma palette change"
   moving s.plasma 2800 4130 "texture mapped cube"
-  let cube := (s.plasma.step 3090 s.plasma.start).1
+  let cube := s.plasma.frameAt 3090
   let row (y : Nat) := cube.pixels.toArray.extract (320*y) (320*(y+1))
   expect (cube.height == 400 && (List.range 133).all (fun n =>
     row (3*n) == row (3*n+1) && row (3*n) == row (3*n+2))) "three scanlines per cube row"
   moving s.ice 97 655 "spring deformation"
-  motion Terrain.scene 260 780 "wave field"
+  moving Terrain.scene 260 780 "wave field"
   let waves := Timeline.part "sinfld" Terrain.scene
-  let (page, s₁) := waves.video.step 500 (waves.stateAt 500)
+  let (page, s₁) := waves.video.step 500 (waves.video.stateAt 500)
   let (held, s₂) := waves.video.step 501 s₁
   let (last, s₃) := waves.video.step 502 s₂
   let (next, _) := waves.video.step 503 s₃
@@ -345,6 +333,45 @@ private def checkVisuals : IO Unit := do
   moving (City.closing s.logo) 138 581 "closing logo"
   moving Credits.credits 154 5360 "credit cards"
   moving Credits.roll 540 11202 "end scroll"
+
+-- Equal numbers on different clocks are different positions.
+#guard_msgs (drop info) in
+#check_failure sampleAt (1 : Instant .tracker)
+#guard_msgs (drop info) in
+#check_failure ((1 : Instant .video) + (2 : Instant .video))
+#guard_msgs (drop info) in
+#check_failure ((1 : Instant .output) + (2 : Duration .source))
+#guard_msgs (drop info) in
+#check_failure Audio.DMA.sourceAt (200 : Instant .source)
+#guard_msgs (drop info) in
+#check_failure Audio.DMA.advance 0 (sampleAt 1)
+#guard_msgs (drop info) in
+#check_failure Audio.DMA.pairPeriod 0
+#guard_msgs (drop info) in
+#check_failure Audio.DMA.pairPeriod 769
+#guard_msgs (drop info) in
+#check_failure Audio.Player.seek Embedded.song (3 : Instant .source)
+
+-- A step consumes only its own boundary. A cut starts a new local clock.
+#guard_msgs (drop info) in
+#check_failure (fun (s : Scene 2) => s.step 1 s.start)
+#guard_msgs (drop info) in
+#check_failure (fun (s : Scene 2) => s.step 0 (s.step 0 s.start).2)
+#guard_msgs (drop info) in
+#check_failure Terrain.scene.step 1 Terrain.scene.start
+#guard_msgs (drop info) in
+#check_failure Balls.simulation.step 4 (Balls.simulation.stateAt 3)
+
+-- Only completed pages can be presented, and only latched pages can be read.
+#guard_msgs (drop info) in
+#check_failure (fun (b : Display.Bank 8) => b.commit (b.begin 0))
+#guard_msgs (drop info) in
+#check_failure (fun (b : Display.Bank 8) => (b.begin 0).present)
+#guard_msgs (drop info) in
+#check_failure (fun (p : Display.Page .ready (0 : Fin 8)) => p.scan)
+#guard_msgs (drop info) in
+#check_failure (fun (b : Display.Bank 8) (p : Display.Page .ready (0 : Fin 8)) =>
+  b.commit (slot := 1) p)
 
 -- A coincident sample count does not make two audio blocks interchangeable.
 example : samplesIn 1 = samplesIn 2 := by decide
@@ -365,11 +392,11 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (p : Program Unit 1 4) (q : Program Unit 3 7) => p.bind fun _ => q)
 #guard_msgs (drop info) in
-#check_failure (fun (s : Show 100 Unit) (c : Chapter 101) => s.play c)
+#check_failure (fun (s : Show 100) (c : Chapter 101) => s.play c)
 #guard_msgs (drop info) in
-#check_failure (fun (t : Timeline 32000 Unit) => Show.mk t (.cue 0 32000 Embedded.song))
+#check_failure (fun (t : Timeline 32000) => Show.mk t (.cue 0 32000 Embedded.song))
 #guard_msgs (drop info) in
-#check_failure (fun (m : Bytes 8001) => Techno.scene Embedded.rings m Embedded.troll)
+#check_failure (fun (m : Bytes 8001) => Techno.scene Embedded.rings m Embedded.troll Soundtrack.barPeriod)
 #guard_msgs (drop info) in
 #check_failure (fun (b : Bytes 8192) => Plasma.wave b)
 #guard_msgs (drop info) in
@@ -383,11 +410,44 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (x : Audio.Score 0 7648) (y : Audio.Score 7647 69005) => x.seq y)
 #guard_msgs (drop info) in
-#check_failure (fun (t : Timeline 69004 Unit) => Show.mk t Soundtrack.full)
+#check_failure (fun (t : Timeline 69004) => Show.mk t Soundtrack.full)
 #guard_msgs (drop info) in
 #check_failure Audio.Score.cue 0 7648 Soundtrack.intro (sampleAt 2000)
 #guard_msgs (drop info) in
 #check_failure Audio.Score.cue 90 89 Embedded.song
+
+private def clocks : IO Unit := do
+  let start : Audio.DMA := {}
+  expect (start.byteAt Soundtrack.intro 1 == 1033 && Audio.DMA.sourceAt 200 == 128)
+    "initial DMA countdown and cell rounding"
+  expect (Soundtrack.barPeriod.toDuration == 9228 && Audio.DMA.refreshes 6 == 1 &&
+          Audio.DMA.refreshes (Soundtrack.barPeriod.toDuration + 6) == 33)
+    "bar flashes follow the tracker tempo"
+  for tick in [0, 1, 7648, 7652, 33653, 33657, 69004] do
+    let pos := sampleAt tick
+    let (pairs, phase) := Audio.DMA.position pos
+    let (count, next) := Audio.DMA.advance phase (samplesIn tick)
+    expect (Audio.DMA.position (sampleAt tick.next) == (pairs + count, next))
+      "source pair and resampling phase across a video refresh"
+
+private def transitions : IO Unit := do
+  let counter (seed : Nat) : Scene 3 :=
+    Scene.stateful seed fun _ n => (.black n 1, n+1)
+  let empty := (counter 9).take 0
+  let scene := (empty.seq ((counter 1).take 2)).seq ((counter 7).seq empty)
+  let (a, s₁) := scene.step 0 scene.start
+  let (b, s₂) := scene.step 1 s₁
+  let (c, s₃) := scene.step 2 s₂
+  let (d, s₄) := scene.step 3 s₃
+  let (e, _) := scene.step 4 s₄
+  expect ([a.width,b.width,c.width,d.width,e.width] == [1,2,7,8,9] &&
+          (scene.frameAt 2).width == 7 && (scene.frameAt 4).width == 9)
+    "streaming and seeking across a cut and empty scenes"
+  let bank : Display.Bank 2 := .clear
+  let built := (bank.begin 1).rasterize fun p => p.set 0 42
+  let next := bank.commit built
+  expect ((next.latch 0).scan[0] == 0 && (next.latch 1).scan[0] == 42 &&
+          (bank.latch 1).scan[0] == 0) "independent write and display addresses"
 
 private def effects : IO Unit := do
   let frame : Frame := ⟨1, 1, #v[0], .replicate _ .black⟩
@@ -431,7 +491,7 @@ private def tracker : IO Unit := do
   let combined := ({ v with vibrato := 129 } : Audio.Voice).advance
     { effect := .vibratoSlide 1 } 1
   expect (combined.phase == 8 && combined.volume == 16) "K01 vibrato with volume slide"
-  expect (song.boundary 4908 == shortDemo.timeline.samples + 27 &&
+  expect ((song.boundary 4908).val == shortDemo.timeline.samples.val + 27 &&
           demo.timeline.samples == 47259652) "score coverage"
 
 private def introMusic : IO Unit := do
@@ -453,51 +513,52 @@ private def introMusic : IO Unit := do
   let pause := Headless.run true (demo.play ⟨"restart",7648,4,by decide⟩)
   expect (pause.samples == samplesBetween 7648 7652 && pause.pcm.data.data.all (· == 0)) "module restart silence"
   -- Compare the score to direct module reads at independently chosen positions.
-  let check {n : Nat} (song : Audio.Song n) (t offset : Nat) (h : t+1 ≤ 69005) := do
+  let check {n : Nat} (song : Audio.Song n) (t : Nat) (offset : Instant .output) (h : t+1 ≤ 69005) := do
     let player := Audio.Player.seek song offset
-    let (block, _) := player.render song t
+    let (block, _) := player.render song ⟨t⟩
     let result := Headless.run true (demo.play ⟨"cue",t,1,h⟩)
     expect (result.peak > 0 && result.pcm.data == block.pcm.data) s!"module at tick {t}"
   check intro 0 (5309) (by decide)
-  check intro 5539 (5309 + sampleAt 5539) (by decide)
-  check Soundtrack.mainTrack 8033 (5309 + sampleAt 8033) (by decide)
+  check intro 5539 (sampleAt 5539 + (5309 : Duration .output)) (by decide)
+  check Soundtrack.mainTrack 8033 (sampleAt 8033 + (5309 : Duration .output)) (by decide)
 
 private def prologue : IO Unit := do
   let s := Second.visuals
   let first := demo.timeline.chapters.take 5
   expect (first.map Chapter.first == [0,5539,7094,7473,7648] &&
           first.map Chapter.ticks == [5539,1555,379,175,3074]) "opening cues"
-  let frame (t : Fin 5539) := (s.landscape.step t ()).1
+  let frame := s.landscape.frameAt
   let title := frame 1300
   expect (title.height == 400 && title.rgb.data.any (· > 220) &&
           (frame 1000).palette.toArray.all (· == .black)) "title lettering and fade"
   expect ((frame 2890).pixels.toArray == (frame 2898).pixels.toArray &&
           (frame 2890).pixels.toArray != (frame 2899).pixels.toArray) "nine-tick pan"
-  expect ((frame 5537).height == 200 && (frame 5538).rgb == (s.approach.step 0 ()).1.rgb)
+  expect ((frame 5537).height == 200 && (frame 5538).rgb == (s.approach.frameAt 0).rgb)
     "landscape to landing palette"
   expect (Landing.visible 0 == 0 && Landing.visible 11 == 11 &&
           Landing.visible 504 == 504) "landing display cadence"
-  let pad := (s.approach.step 0 ()).1
-  let ship := (s.approach.step 1120 ()).1
-  let flyby := (s.approach.step 1334 ()).1
+  let pad := s.approach.frameAt 0
+  let ship := s.approach.frameAt 1120
+  let flyby := s.approach.frameAt 1334
   expect (ship.rgb != pad.rgb && flyby.rgb != pad.rgb && flyby.rgb != ship.rgb) "landing geometry"
-  let last := (s.approach.step 1554 ()).1
-  let before := (s.impact.step 195 s.impact.start).1
+  let last := s.approach.frameAt 1554
+  let before := s.impact.frameAt 195
   expect (last.rgb == pad.rgb && before.rgb == last.rgb) "PAM inherits the landing pad"
-  let mut pages := s.impact.start
+  let impact := Pam.scene Prologue.explosion pad
   for h : i in [:3] do
     have : i < 3 := h.upper
-    let (image, next) := s.impact.step ⟨200+4*i,by omega⟩ pages
-    expect (next.2 == pages.1 && next.1 != pages.2 &&
-            image.pixels.toArray == next.1.toArray) "alternating explosion pages"
-    pages := next
-  expect ((s.impact.step 378 pages).1.palette.toArray.all fun c =>
+    let tick : Fin 379 := ⟨200+4*i,by omega⟩
+    let pages := impact.stateAt tick.castSucc
+    let (image, next) := impact.step tick pages
+    expect (next.data.2 == pages.data.1 && next.data.1 != pages.data.2 &&
+            image.pixels.toArray == next.data.1.toArray) "alternating explosion pages"
+  expect ((s.impact.frameAt 378).palette.toArray.all fun c =>
     c.r.val ≥ 62 && c.g.val ≥ 62 && c.b.val ≥ 62) "explosion flash"
-  let logo := (demo.timeline.video.step 7647 demo.timeline.video.start).1
-  let glenz := (demo.timeline.video.step 7648 demo.timeline.video.start).1
+  let logo := demo.timeline.video.frameAt 7647
+  let glenz := demo.timeline.video.frameAt 7648
   expect (logo.rgb == glenz.rgb) "title survives module switch"
 
-private def splice (s : Show n σ) (c : Chapter n) (cut : Nat) : IO Unit := do
+private def splice (s : Show n) (c : Chapter n) (cut : Nat) : IO Unit := do
   let part := c.take (cut+45)
   let start := s.play (part.take cut)
   let rest := s.play (part.drop cut)
@@ -506,30 +567,30 @@ private def splice (s : Show n σ) (c : Chapter n) (cut : Nat) : IO Unit := do
   expect (joined.pcm.data == continuous.pcm.data) s!"audio splice in {c.name}"
   expect (joined.last.map Frame.rgb == continuous.last.map Frame.rgb) s!"video splice in {c.name}"
 
-private def playback (s : Show n σ) (names : List String) (peak : Nat) : IO Unit := do
+private def playback (s : Show n) (names : List String) (peak : Nat) : IO Unit := do
   let timeline := s.timeline
   let all := timeline.all
   expect (timeline.chapters.map Chapter.name == names) "chapter order"
   expect (timeline.find? "missing").isNone "unknown chapter"
   let report := Headless.run true (s.play all)
-  expect (report.frames == n && report.samples == sampleAt n) "sample accounting"
+  expect (report.frames.val == n && report.samples == timeline.samples) "sample accounting"
   expect (report.peak == peak) s!"peak level {report.peak}"
   let full := report.pcm
-  expect (full.data.size == 4 * report.samples) "stereo byte count"
+  expect (full.data.size == 4 * report.samples.val) "stereo byte count"
   let mut cursor := 0
   for c in timeline.chapters do
     expect (cursor == c.first) s!"gap before {c.name}"
     let excerpt := Headless.run true (s.play c)
-    let begin := sampleAt c.first
-    let stop := sampleAt c.stop
-    expect (excerpt.samples == c.samples && excerpt.frames == c.ticks) s!"duration of {c.name}"
+    let begin := (sampleAt ⟨c.first⟩).val
+    let stop := (sampleAt ⟨c.stop⟩).val
+    expect (excerpt.samples == c.samples && excerpt.frames.val == c.ticks) s!"duration of {c.name}"
     expect (excerpt.pcm.data == full.data.extract (4*begin) (4*stop))
       s!"audio seek for {c.name}"
     let some frame := excerpt.last | throw (IO.userError "missing video")
     expect (frame.rgb.size == frame.width * frame.height * 3) s!"RGB storage for {c.name}"
     let clip := c.take 41
     let partialReport := Headless.run false (s.play clip)
-    expect (partialReport.frames == 41 && partialReport.samples == samplesBetween c.first (c.first+41)
+    expect (partialReport.frames == 41 && partialReport.samples == samplesBetween ⟨c.first⟩ ⟨c.first+41⟩
       && (c.take (c.ticks+1)).stop == c.stop) "chapter clipping"
     if c.name == "pam" then splice s c 243
     if c.name == "techno" then splice s c 1886
@@ -549,7 +610,7 @@ private def reprise : IO Unit := do
   let full := demo
   let pause := Headless.run true (full.play ⟨"restart",33653,4,by decide⟩)
   expect (pause.samples == samplesBetween 33653 33657 && pause.peak == 0) "second restart"
-  let expected := Audio.Player.seek song (5309 + sampleAt 33950)
+  let expected := Audio.Player.seek song (sampleAt 33950 + (5309 : Duration .output))
   let audio := (expected.render song 33950).1
   let result := Headless.run true (full.play ⟨"return",33950,1,by decide⟩)
   expect (result.peak > 0 && result.pcm.data == audio.pcm.data) "MUSIC0 resumes at order 18"
@@ -568,13 +629,13 @@ private def lineup : IO Unit := do
     4718,2572,2074,2060,785,3912,630,7766,23050]) "reference lengths"
   expect (City.flight.models.size == 42 && City.flight.instances.size == 57 &&
           City.flight.motion.size == 1801) "city data"
-  let lastIce := (visuals.ice.step 784 ()).1
-  let firstCity := (visuals.city.step 0 visuals.city.start).1
+  let lastIce := visuals.ice.frameAt 784
+  let firstCity := visuals.city.frameAt 0
   expect (lastIce.rgb == firstCity.rgb) "ice to city"
   let sequence := (List.range 21).map fun i =>
-    (Credits.credits.step ⟨min 7765 (370*i+150), by change _ < 7766; omega⟩ ()).1.rgb
+    (Credits.credits.frameAt ⟨min 7765 (370*i+150), by change _ < 7766; omega⟩).rgb
   expect (sequence.eraseDups.length == 21 && sequence.all (·.data.any (· != 0))) "21 distinct cards"
-  let row (t : Fin 23050) := (Credits.roll.step t ()).1
+  let row := Credits.roll.frameAt
   expect ((row 543).pixels.toArray == (row 544).pixels.toArray &&
           (row 543).pixels.toArray != (row 545).pixels.toArray) "scroll cadence"
   let starMusic := Embedded.Hidden.song.onDMA {}
@@ -589,6 +650,8 @@ def main : IO Unit := do
   intervals
   fullVolume
   checkVisuals
+  clocks
+  transitions
   effects
   tracker
   introMusic

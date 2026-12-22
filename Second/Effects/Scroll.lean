@@ -76,7 +76,7 @@ private def shade (water : Bool) (t : Nat) (colors : Palette) : Palette :=
         else min v.val rise)
 
 private def project (l : Layout) (back : Pixels 320 200) (colors : Palette)
-    (strip : Strip l) (passes : Vector (Array (Tap l)) 3) : Scene l.ticks Unit :=
+    (strip : Strip l) (passes : Vector (Array (Tap l)) 3) : Scene l.ticks :=
   Scene.draw fun t => Id.run do
     let mut image := back
     for phase in List.finRange 3 do
@@ -94,12 +94,12 @@ private def background (b : Bytes 64778)
     (_ : b.dword 0 = 0x33584952 ∧ b.word 4 = 320 ∧ b.word 6 = 200 := by native_decide) :
     Pixels 320 200 := Embedded.pixels (b.slice 778 64000)
 
-def forest : Scene 2024 Unit :=
+def forest : Scene 2024 :=
   project hills (background Media.hills) (Media.hills.slice 10 768).colors
     (ribbon hills (Media.forestText.slice 778 (640*31)))
     #v[pass hills Media.forestA,pass hills Media.forestB,pass hills Media.forestC]
 
-def water : Scene 2074 Unit :=
+def water : Scene 2074 :=
   project lake (background Media.water) (Media.waterText.slice 10 768).colors
     (ribbon lake (Media.waterText.slice 778 (400*34)))
     #v[pass lake Media.waterA,pass lake Media.waterB,pass lake Media.waterC]

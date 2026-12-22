@@ -237,9 +237,8 @@ private def spin (coefficients : Bytes 2048) (t : Fin 2001) (state : State) :
     page[640*(i.val/960) + 160+pan+i.val%320]
   return (⟨320,400,pixels,next.colors⟩,next)
 
-def scene (coefficients : Bytes 2048) : Scene 2004 State where
-  start := {}
-  step t state :=
+def scene (coefficients : Bytes 2048) : Scene 2004 :=
+  Scene.stateful ({} : State) fun t state =>
     if h : 0 < t.val ∧ t.val < 2001 then spin coefficients ⟨t.val,h.2⟩ state
     else (.black 320 400,state)
 

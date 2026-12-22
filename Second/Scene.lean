@@ -1,38 +1,97 @@
+import Second.Clock
 import Second.Video
 
 namespace Second
 
-/-- The state type belongs to the scene. The caller supplies only a local tick. -/
-structure Scene (ticks : Nat) (State : Type) where
-  start : State
-  step : Fin ticks → State → Frame × State
+/-- A scene with n pictures has n+1 state boundaries. Frame i consumes
+    the state at i and produces the state at i+1, including the final one. -/
+structure Scene (ticks : Nat) where
+  private mk ::
+  State : Fin (ticks+1) → Type
+  stateAt : (t : Fin (ticks+1)) → State t
+  step : (t : Fin ticks) → State t.castSucc → Frame × State t.succ
 
 namespace Scene
 
-def draw (render : Fin n → Frame) : Scene n Unit :=
-  ⟨(), fun t _ => (render t, ())⟩
+def start (s : Scene n) : s.State 0 := s.stateAt 0
 
-def map (s : Scene n σ) (f : Fin n → Frame → Frame) : Scene n σ :=
-  ⟨s.start, fun t state =>
-    let (frame, next) := s.step t state
-    (f t frame, next)⟩
+def frameAt (s : Scene n) (t : Fin n) : Frame :=
+  (s.step t (s.stateAt t.castSucc)).1
 
-def fadeOut (s : Scene n σ) (duration : Nat) (to : Color := .black) : Scene n σ :=
+/-- Stateless drawings can seek directly to any picture. -/
+def draw (render : Fin n → Frame) : Scene n :=
+  ⟨fun _ => Unit, fun _ => (), fun t _ => (render t, ())⟩
+
+/-- Replay only as far as the requested boundary. The accumulator
+    changes type at every step, just as it does in streaming playback. -/
+def indexed (State : Fin (n+1) → Type) (initial : State 0)
+    (step : (t : Fin n) → State t.castSucc → Frame × State t.succ) : Scene n where
+  State := State
+  stateAt target :=
+    let rec loop (i : Nat) (h : i ≤ target.val) (state : State ⟨i, by omega⟩) : State target :=
+      if more : i < target.val then
+        loop (i+1) more (step ⟨i, by omega⟩ state).2
+      else
+        have eq : (⟨i, by omega⟩ : Fin (n+1)) = target := Fin.ext (Nat.le_antisymm h (Nat.le_of_not_gt more))
+        eq ▸ state
+    termination_by target.val - i
+    loop 0 (Nat.zero_le _) initial
+  step := step
+
+/-- Most effects keep a fixed representation. Only the scene can
+    attach its next boundary to the updated data. -/
+structure History (σ : Type) (t : Fin (n+1)) where
+  private mk ::
+  data : σ
+
+def stateful (initial : σ) (step : Fin n → σ → Frame × σ) : Scene n :=
+  indexed (History σ) ⟨initial⟩ fun t state =>
+    let (frame,next) := step t state.data
+    (frame,⟨next⟩)
+
+def map (s : Scene n) (f : Fin n → Frame → Frame) : Scene n :=
+  { s with step := fun t state =>
+      let (frame, next) := s.step t state
+      (f t frame, next) }
+
+def fadeOut (s : Scene n) (duration : Duration .video) (to : Color := .black) : Scene n :=
   s.map fun t frame =>
     let left := n - 1 - t.val
-    if left ≥ duration then frame
-    else frame.tint (Color.blend to (128 * (duration - left) / duration))
+    if left ≥ duration.val then frame
+    else frame.tint (Color.blend to (128 * (duration.val - left) / duration.val))
 
-/-- Composing scenes adds their durations. Both clocks start at zero. -/
-def seq (a : Scene n σ) (b : Scene m τ) : Scene (n + m) (σ × τ) where
-  start := (a.start, b.start)
+def take (s : Scene n) (k : Nat) (fits : k ≤ n := by decide) : Scene k where
+  State t := s.State ⟨t.val, by omega⟩
+  stateAt t := s.stateAt ⟨t.val, by omega⟩
+  step t := s.step (t.castLE fits)
+
+/-- A cut owns just the active state. At the shared boundary the
+    second scene takes over at local zero, even for an empty first scene. -/
+private inductive Active (a : Scene n) (b : Scene m) (t : Fin (n+m+1)) where
+  | left (h : t.val < n) (state : a.State ⟨t.val, by omega⟩)
+  | right (h : n ≤ t.val) (state : b.State ⟨t.val-n, by omega⟩)
+
+def seq (a : Scene n) (b : Scene m) : Scene (n+m) where
+  State := Active a b
+  stateAt t :=
+    if h : t.val < n then .left h (a.stateAt ⟨t.val, by omega⟩)
+    else .right (by omega) (b.stateAt ⟨t.val-n, by omega⟩)
   step t state :=
-    if h : t.val < n then
-      let (frame, next) := a.step ⟨t.val, h⟩ state.1
-      (frame, next, state.2)
-    else
-      let (frame, next) := b.step ⟨t.val - n, by omega⟩ state.2
-      (frame, state.1, next)
+    match state with
+    | .left h data =>
+      let (frame,next) := a.step ⟨t.val,h⟩ data
+      if more : t.val + 1 < n then (frame,.left more next)
+      else
+        have atCut : (0 : Fin (m+1)) = ⟨t.val+1-n, by have : t.val < n := h; omega⟩ :=
+          Fin.ext (Nat.sub_eq_zero_of_le (show t.val+1 ≤ n from h)).symm
+        (frame,.right (Nat.le_of_not_gt more) (atCut ▸ b.start))
+    | .right h data =>
+      have past : n ≤ t.val := h
+      let localTick : Fin m := ⟨t.val-n,by omega⟩
+      let (frame,next) := b.step localTick data
+      have advance : localTick.succ = (⟨t.val+1-n,by omega⟩ : Fin (m+1)) :=
+        Fin.ext (Nat.succ_sub past).symm
+      (frame,.right (Nat.le_succ_of_le past) (advance ▸ next))
 
 end Scene
 end Second

@@ -297,20 +297,19 @@ private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
   ⟨320,400,pixels,colors⟩
 
 def scene (title : Logo.Picture) (platform : Page) (colors : Palette)
-    (_low : platform.toArray.all (· < 16) = true := by native_decide) : Scene 3074 State :=
+    (_low : platform.toArray.all (· < 16) = true := by native_decide) : Scene 3074 :=
   let settled := checkerboard platform heights[176]
   let initial : Palette := Vector.ofFn fun i =>
     if i.val < 16 then colors[i] else
     colors[i.val%8].map fun c => Color.dac (c.val + (if i.val%16 ≥ 8 then 16 else 0))
   let inherited : Frame := ⟨320,400,title.pixels,title.palette⟩
-  { start := {colors := initial}
-    step := fun t state =>
-      if t.val < 462 then (inherited,state) else
-      if t.val < 509 then (wipe title (t.val-462),state) else
-      let n := t.val - 912
-      let back := if h : t.val-509 < 177 then checkerboard platform heights[t.val-509]
-                  else if n < 765 then settled else blank
-      if n == 0 then (⟨320,200,back,initial⟩,state)
-      else solids n back colors state }
+  Scene.stateful ({colors := initial} : State) fun t state =>
+    if t.val < 462 then (inherited,state) else
+    if t.val < 509 then (wipe title (t.val-462),state) else
+    let n := t.val - 912
+    let back := if h : t.val-509 < 177 then checkerboard platform heights[t.val-509]
+                else if n < 765 then settled else blank
+    if n == 0 then (⟨320,200,back,initial⟩,state)
+    else solids n back colors state
 
 end Second.Glenz
