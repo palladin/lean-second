@@ -4,6 +4,22 @@ namespace Second
 
 namespace Bytes
 
+/-- Slicing a fixed layout needs only an offset proof. -/
+def slice (b : Bytes n) (offset count : Nat) (fits : offset + count ≤ n := by omega) :
+    Bytes count :=
+  ⟨b.data.extract offset (offset + count), by
+    rw [ByteArray.size_extract, b.size_eq, Nat.min_eq_left fits]
+    omega⟩
+
+@[inline] def word (b : Bytes n) (i : Nat) (h : i + 1 < n := by omega) : Nat :=
+  (b.get ⟨i, by omega⟩).toNat + (b.get ⟨i+1, h⟩).toNat * 256
+
+@[inline] def dword (b : Bytes n) (i : Nat) (h : i + 3 < n := by omega) : Nat :=
+  b.word i + b.word (i+2) * 65536
+
+def words (b : Bytes (2*n)) : Vector UInt16 n :=
+  Vector.ofFn fun i => (b.word (2*i.val)).toUInt16
+
 def atOffset (b : Bytes n) (start count : Nat) : Option (Bytes count) :=
   if fits : start+count ≤ n then some (b.slice start count fits) else none
 
@@ -74,9 +90,5 @@ def regions (n : Nat) (src : Bytes size)
   (expand n src.data).get ok
 
 end Data
-
-def Color.dac (n : Nat) : Fin 64 := ⟨min n 63, by omega⟩
-
-def Frame.black (w h : Nat) : Frame := ⟨w,h,.replicate _ 0,.replicate _ .black⟩
 
 end Second

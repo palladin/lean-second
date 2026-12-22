@@ -1,5 +1,4 @@
-import Media
-import Second.Data
+import ShowAssets
 import Second.Scene
 
 namespace Second.Stars
@@ -81,12 +80,7 @@ private def start : State := Id.run do
   for i in [1:101] do state := advance state (Fin.ofNat 64 i) false
   return state
 
-private def strip : Pixels 320 200 := Vector.ofFn fun i =>
-  let pos := 64 + 80*(i.val/320) + (i.val%320)/8
-  let bit (layer : Fin 2) :=
-    let byte := Media.starText.get ⟨pos+40*layer.val,by omega⟩
-    (byte >>> (7-i.val%8).toUInt8) &&& 1
-  (4 : UInt8) ||| bit 0 ||| (bit 1 <<< 1)
+private def strip := Embedded.starStrip
 
 private def colors (tick : Nat) : Palette :=
   let base : Vector Color 8 := #v[.black,⟨17,21,26⟩,⟨25,32,38⟩,⟨42,53,63⟩,

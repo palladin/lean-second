@@ -1,5 +1,5 @@
 import Second.Video
-import Second.Data
+import AssetCompiler.Data
 
 namespace Second.Font
 
@@ -33,12 +33,14 @@ structure Face (w h : Nat) where
 
 def read (sheet : Pixels w h) (alphabet : Bytes n) (gap : Nat) (unused : Nat := 0) : Option (Face w h) := do
   let glyphs := spans sheet
-  guard (glyphs.size == n+unused)
-  let mut lookup : Vector (Glyph w) 256 := .replicate _ ⟨0,0,by omega⟩
-  for hi : i in [:n] do
-    let c := alphabet.get ⟨i,hi.upper⟩
-    lookup := lookup.set c.toNat (← glyphs[i]?) c.toNat_lt
-  if fits : gap ≤ w then return ⟨sheet,lookup.set 32 ⟨0,gap,by omega⟩⟩
+  if h : glyphs.size = n+unused then
+    let mut lookup : Vector (Glyph w) 256 := .replicate _ ⟨0,0,by omega⟩
+    for hi : i in [:n] do
+      have : i < n := hi.upper
+      let c := alphabet.get ⟨i,this⟩
+      lookup := lookup.set c.toNat (glyphs[i]'(by omega)) c.toNat_lt
+    if fits : gap ≤ w then return ⟨sheet,lookup.set 32 ⟨0,gap,by omega⟩⟩
+    else failure
   else failure
 
 /-- Lay out a centered line. Credit captions use every second scanline. -/

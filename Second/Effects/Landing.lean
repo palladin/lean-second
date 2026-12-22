@@ -1,41 +1,41 @@
 import Second.Scene
+import Second.Flight.Schedule
 import Second.Flight.Render
 
 namespace Second.Landing
 open Flight
 
-/-- The display starts sixteen refreshes behind a four-page writer. Once
-    the first three pages have been queued, the next page becomes writable
-    one refresh after the oldest one is shown. Substituting that release
-    time into the moving average leaves only the previous three starts. -/
-def visible (elapsed : Fin 505) : Fin 505 := Id.run do
-  if elapsed.val < 3 then return elapsed
-  let mut oldest := 0
-  let mut middle := 1
-  let mut newest := 2
-  let mut frame : Fin 505 := 3
-  for _ in [:elapsed.val] do
-    let hold := max 1 ((18 + oldest - newest)/2)
-    let next := frame.val + hold
-    if h : next ≤ elapsed.val then
-      oldest := middle
-      middle := newest
-      newest := frame.val
-      frame := ⟨next, by omega⟩
-    else break
-  return frame
+/-- During the mode switch, the upper half already holds the new page.
+    The lower half is still scanned at the 704-pixel landscape stride.
+    The captured start address wraps after 256 KiB across the four planes.
+    All four palette banks show the same six-bit landscape at this point. -/
+private def transfer (old : Pixels 320 400) (pad : Page) : Pixels 320 400 :=
+  Vector.ofFn fun i =>
+    let y := i.val / 320
+    let x := i.val % 320
+    let address := 73248 + 704*y + x
+    if first : i.val < 64000 then pad[i.val] &&& 63
+    else if before : address < 262144 then old[i.val + 10*320]'(by omega)
+    else if page : address - 262144 < 64000 then pad[address - 262144] &&& 63
+    else 0
 
-private def schedule := Vector.ofFn visible
-
-/-- The order 11 cue arrives at local tick 1033. After the page lead,
-    pose numbers are one-based. The final refresh clears the moving layer,
-    leaving the same landing pad that PAM inherits. -/
-def scene (hangar : Animation .landing) (pad : Page) (colors : Palette) : Scene 1555 :=
+/-- At the order 11 cue the writer starts sixteen refreshes before scanout.
+    The final refresh clears the moving layer for PAM. -/
+def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
+    (costs : Vector (Duration .video) 114) (horizon : Pixels 320 400) : Scene 1555 :=
+  let landscape := Vector.ofFn fun i : Fin 256 => colors[192 + i.val%64]
+  let switching := transfer horizon pad
+  let linear := pad.map (· ||| 192)
   let still : Frame := ⟨320, 200, pad, colors⟩
+  let schedule := Schedule.scanout 505 16 .pad (Schedule.landing costs)
   Scene.draw fun t =>
-    if h : 1049 < t.val ∧ t.val < 1554 then
-      let f := schedule.get ⟨t.val-1049, by omega⟩
-      ⟨320, 200, render hangar pad ⟨f.val-1, by change f.val-1 < 521; omega⟩, colors⟩
+    if t.val < 70 then ⟨320,400,horizon,landscape⟩
+    else if t.val < 74 then ⟨320,400,switching,landscape⟩
+    else if t.val < 1049 then ⟨320,200,linear,if t.val < 1032 then landscape else colors⟩
+    else if h : t.val < 1554 then
+      match schedule.get ⟨t.val-1049, by omega⟩ with
+      | .pad => still
+      | .pose i => ⟨320, 200, render hangar pad i, colors⟩
     else still
 
 end Second.Landing

@@ -1,5 +1,4 @@
-import Media
-import Second.Data
+import ShowAssets
 import Second.Scene
 import Second.Trig
 
@@ -56,8 +55,7 @@ private def triple : Register .velocity := register 3
 private def ripple : Vector UInt16 192 := Vector.ofFn fun i =>
   (Trig.oscillate (.ofSteps (16*i.val)) 16 - 240).toInt16.toUInt16
 
-@[inline] private def sample (wave : Bytes 65536) (atByte : UInt16) :=
-  (wave.get atByte.toFin).toUInt16 ||| ((wave.get (atByte+1).toFin).toUInt16 <<< 8)
+
 
 /-- Intersect a single ray with the moving height field, from near to far.
     The second half takes double steps. Each run of three visible pixels
@@ -76,7 +74,7 @@ private def march (buf : Buffer) (x y dx dy dest : UInt16) : Buffer := Id.run do
     have : j < 192 := by unfold j; split <;> omega
     px := px + (if far then 2*dx else dx)
     py := py + (if far then 2*dy else dy)
-    let surface := sample Media.waveX px + sample Media.waveY py + ripple[j]
+    let surface := Embedded.waveX.get px.toFin + Embedded.waveY.get py.toFin + ripple[j]
     if height z < surface.toInt16 then
       let index := (surface.toUInt8 + (140-j/8).toUInt8) >>> 1
       let rise : Register .world := register j

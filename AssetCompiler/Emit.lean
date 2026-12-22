@@ -6,12 +6,12 @@ open Second Second.Audio
 namespace AssetCompiler.Emit
 
 -- Keep individual vector literals small enough for Lean's elaborator.
-private def vector (xs : Array String) : String :=
+def vector (xs : Array String) : String :=
   let chunks := (List.range ((xs.size + 31) / 32)).map fun i =>
     "#v[" ++ String.intercalate "," (xs.extract (32*i) (32*i+32)).toList ++ "]"
   String.intercalate " ++ " chunks
 
-private def bytes (data : ByteArray) : String :=
+def bytes (data : ByteArray) : String :=
   -- Keep common small values in ASCII. Move quotes, backslashes and control
   -- characters up by 256 to keep every byte a single unescaped scalar.
   let encode (s : String) (b : UInt8) :=
@@ -20,27 +20,43 @@ private def bytes (data : ByteArray) : String :=
   let encoded := data.data.foldl encode ""
   s!"bytes {data.size} \"{encoded}\""
 
-private def pixels (p : Pixels w h) : String :=
-  s!"pixels ({bytes ⟨p.toArray⟩})"
+def pixels (p : Pixels w h) : String :=
+  s!"(pixels ({bytes ⟨p.toArray⟩}))"
 
 -- Emit the bound proof explicitly. Numerals at a Fin type wrap modulo n.
-private def fin (x : Fin n) : String := s!"⟨{x.val}, by decide⟩"
+def fin (x : Fin n) : String := s!"⟨{x.val}, by decide⟩"
+
+def column (limit : Nat) (xs : Array Nat) : String :=
+  let literal := xs.foldl (fun s i => s.push (Char.ofNat (0x10000+i))) ""
+  s!"(column {xs.size} {limit} \"{literal}\")"
+
+def signed (xs : Array Int) : String :=
+  let encoded := xs.map fun x => if -524288 ≤ x then (x+524288).toNat else 1048576
+  s!"(integers {xs.size} {column 1048576 encoded})"
+
+def values (xs : Array (Fin n)) := column n (xs.map (·.val))
+
+def u16 (xs : Array UInt16) := s!"(unsigned16 {column 65536 (xs.map (·.toNat))})"
+def i16 (xs : Array UInt16) := s!"(signed16 {column 65536 (xs.map (·.toNat))})"
 
 def palette (p : Palette) : String :=
-  vector (p.toArray.map fun c => s!"Color.mk {fin c.r} {fin c.g} {fin c.b}")
+  let v := p.toArray
+  s!"(colors {values (v.map (·.r))} {values (v.map (·.g))} {values (v.map (·.b))})"
+
+def rows (name : String) (data : Vector (Array α) n) : String := Id.run do
+  let mut start := 0
+  let mut terms := #[]
+  for xs in data.toArray do
+    let stop := start + xs.size
+    terms := terms.push s!"row {name} {start} {stop}"
+    start := stop
+  return vector terms
 
 def picture (name : String) (p : Logo.Picture) : String :=
   s!"def {name} : Logo.Picture := ⟨{pixels p.pixels}, {palette p.palette}⟩\n"
 
 def platform (image : Bytes (320 * 200)) (colors : Palette) : String :=
-  s!"def platform : Pixels 320 200 := pixels ({bytes image.data})\n" ++
-    s!"def platformPalette : Palette := {palette colors}\n"
-
-def portrait (page : Pixels 320 200) (colors : Palette) (track : Bytes (4*715 + 8*2000)) : String :=
-  s!"def portrait := Zoom.Portrait.ofTrack ({pixels page}) ({palette colors}) ({bytes track.data})\n"
-
-def table (name : String) (b : Bytes n) : String :=
-  s!"def {name} : Bytes {n} := {bytes b.data}\n"
+  s!"def platform : Platform := ⟨pixels ({bytes image.data}), {palette colors}, by native_decide⟩\n"
 
 private def key : Key → String
   | .hold => ".hold"

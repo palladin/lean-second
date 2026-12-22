@@ -1,3 +1,10 @@
+import AssetCompiler.Flights
+import AssetCompiler.Timing
+import AssetCompiler.Credits
+import AssetCompiler.Lens
+import AssetCompiler.Scroll
+import AssetCompiler.Tables
+import AssetCompiler.Tunnel
 import AssetCompiler.Opening
 import AssetCompiler.Inputs
 import AssetCompiler.Emit
@@ -21,23 +28,18 @@ private def chart := score.chart 0 99 5220
 private def song := Second.Audio.Song.ofRows chart ⟨3, by decide⟩ ⟨130, by decide⟩ 21052
   (by native_decide)
 
-/-- Emit sized tables and checked scores. Second.Prologue checks the glyphs,
-    flight data and explosion packets against the opening scene types. -/
+/-- Emit the typed inputs consumed by the effects. Only the build tool
+    understands the original file formats and compressed motion stream. -/
 private def contents : String :=
   String.join [
     "import Second.Embedded\nimport Second.Audio.Song\n",
-    "import Second.Effects.Logo\nimport Second.Effects.Zoom\n\n",
+    "import Second.Effects.Logo\nimport Second.Assets\nimport Second.Flight.Tables\n\n",
     "namespace Second.Embedded\nopen Audio\n\n",
     Emit.picture "title" title.picture, Emit.picture "logo" logo.picture,
-    Emit.table "tunnel" Source.tunnel, Emit.table "path" Source.path,
     Emit.platform (platform.data.slice 784 64000) platform.colors,
     Emit.picture "troll" troll.picture, Emit.picture "ice" ice.picture,
-    Emit.table "rings" Source.rings, Emit.table "mask" Source.mask,
-    Emit.table "narrow" Waves.narrow, Emit.table "broad" Waves.broad,
-    Emit.table "phase" Waves.phase, Emit.table "ramp" Waves.ramp,
-    Emit.table "spline" Waves.spline,
-    Emit.portrait portrait.pixels portrait.colors track.motion,
-    Opening.emit,
+    Tunnel.emit, Tables.emit, Lens.emit, Scroll.emit, Credits.emit,
+    Opening.emit, Flight.emit, Timing.emit,
     "namespace Intro\n", Emit.song intro, "end Intro\n",
     "namespace Hidden\n", Emit.song hidden, "end Hidden\n",
     "namespace Reprise\n", Emit.song reprise, "end Reprise\n", Emit.song song,

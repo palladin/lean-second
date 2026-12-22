@@ -1,4 +1,4 @@
-import Second.Data
+import AssetCompiler.Data
 import Second.Effects.Logo
 
 open Second

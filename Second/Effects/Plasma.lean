@@ -3,22 +3,6 @@ import Second.Scene
 
 namespace Second.Plasma
 
-abbrev Wave := Vector (Fin 2048) 8192
-
-def wave (src : Bytes 16384)
-    (valid : ∀ i : Fin 8192, src.word (2*i.val) < 2048 := by native_decide) : Wave :=
-  Vector.ofFn fun i => ⟨src.word (2*i.val), valid i⟩
-
-def levels (src : Bytes n) (limit : Nat)
-    (valid : ∀ i : Fin n, (src.get i).toNat < limit := by native_decide) : Vector (Fin limit) n :=
-  Vector.ofFn fun i => ⟨(src.get i).toNat, valid i⟩
-
-structure Tables where
-  narrow : Wave
-  broad : Wave
-  phase : Vector (Fin 128) 16384
-  ramp : Vector (Fin 64) 129
-
 /-- Each layer advances four independent oscillators on a 12-bit clock. -/
 private abbrev Phase := Vector (Fin 4096) 4
 
@@ -140,7 +124,7 @@ private def fields (tables : Tables) : Scene 2714 :=
       let pixels := field tables top (2*(t%2)) (oscillators t)
       ⟨320,400,pixels,ramps[min 191 k]'(by omega)⟩
 
-def scene (tables : Tables) (coefficients : Bytes 2048) : Scene 4718 :=
-  (fields tables).seq (Cube.scene coefficients)
+def scene (tables : Tables) : Scene 4718 :=
+  (fields tables).seq Cube.scene
 
 end Second.Plasma

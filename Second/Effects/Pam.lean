@@ -1,53 +1,9 @@
+import Second.Assets
 import Second.Scene
-import Second.Bytes
 
 namespace Second.Pam
 
 private abbrev Page := Pixels 320 200
-
-private structure Stroke where
-  start : Nat
-  count : Nat
-  color : UInt8
-  fits : start + count ≤ 320*200
-
-private abbrev Packets := Vector (Array Stroke) 42
-
-/-- Each packet edits the page displayed two pictures ago. A negative
-    count skips unchanged pixels. A zero command ends a complete page. -/
-private def unpack (src : ByteArray) : Option Packets := do
-  let mut frames := #[]
-  let mut runs := #[]
-  let mut input := 0
-  let mut offset := 0
-  for _ in [:src.size] do
-    if input ≥ src.size then break
-    let op := (← src[input]?).toNat
-    input := input+1
-    if op == 0 then
-      guard (offset == 320*200)
-      frames := frames.push runs
-      runs := #[]
-      offset := 0
-      input := (input+15)/16*16
-    else if op ≥ 128 then
-      offset := offset + (256-op)
-    else if fits : offset + op ≤ 320*200 then
-      let color ← src[input]?
-      runs := runs.push (⟨offset, op, color, fits⟩ : Stroke)
-      input := input+1
-      offset := offset+op
-    else failure
-  guard (offset == 0 && input ≥ src.size)
-  if h : frames.size = 42 then some ⟨frames,h⟩ else none
-
-structure Art where
-  private packets : Packets
-  private colors : Palette
-
-def prepare (src : Bytes 324625) (colors : Palette)
-    (complete : (unpack src.data).isSome := by native_decide) : Art :=
-  ⟨(unpack src.data).get complete, colors⟩
 
 private def paint (page : Page) (strokes : Array Stroke) : Page := Id.run do
   let mut result := page

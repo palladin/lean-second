@@ -28,14 +28,6 @@ private def table (text : String) (n bound : Nat)
   let v : Vector Nat n := ⟨numbers text, size⟩
   Vector.ofFn fun i => ⟨v.get i, range i⟩
 
-private def words (v : Vector (Fin k) n) (_ : k ≤ 65536 := by decide) : Bytes (n*2) :=
-  let data := (v.map fun i => #v[i.val.toUInt8, (i.val / 256).toUInt8]).flatten
-  ⟨⟨data.toArray⟩, data.size_toArray⟩
-
-private def bytes (v : Vector (Fin k) n) (fits : k ≤ 256 := by decide) : Bytes n :=
-  let data := v.map fun i => UInt8.ofNatLT i.val (by unfold UInt8.size; omega)
-  ⟨⟨data.toArray⟩, data.size_toArray⟩
-
 private def sine4 := include_str "../assets/LSINI4.INC"
 private def sine16 := include_str "../assets/LSINI16.INC"
 private def phaseData := include_str "../assets/PSINI.INC"
@@ -43,10 +35,10 @@ private def rampData := include_str "../assets/PTAU.INC"
 
 private def coefficients := include_str "../assets/SPLINE.INC"
 
-def spline := words (table (String.intercalate "\n" (coefficients.splitOn "\n").tail) 1024 32768)
-def narrow := words (table sine4 8192 2048)
-def broad := words (table sine16 8192 2048)
-def phase := bytes (table phaseData 16384 128)
-def ramp := bytes (table rampData 129 64)
+def spline := table (String.intercalate "\n" (coefficients.splitOn "\n").tail) 1024 32768
+def narrow := table sine4 8192 2048
+def broad := table sine16 8192 2048
+def phase := table phaseData 16384 128
+def ramp := table rampData 129 64
 
 end AssetCompiler.Waves

@@ -1,31 +1,15 @@
-import Second.Bytes
+import Second.Assets
 import Second.Scene
 
 namespace Second.Zoom
 
 private abbrev Texture := Pixels 256 256
 
--- The quarter turn can negate the most negative path word.
-private abbrev Position := BoundedFixed .texture 16 (-(2^31)) (2^31)
-private abbrev Delta := BoundedFixed .texture 16 (-(2^21)) (2^21)
-
-private structure Pose where
-  x : Position
-  y : Position
-  dx : Delta
-  dy : Delta
-
 private def quarterTurn (src : Texture) : Texture :=
   Vector.ofFn fun i =>
     let x := i.val % 256
     let y := i.val / 256
     Pixels.atXY src ⟨y, by omega⟩ ⟨255 - x, by omega⟩
-
-private def pose (path : Bytes (2000 * 8)) (t : Fin 2000) : Pose :=
-  let word (i : Fin 4) := (path.word (t.val*8 + i.val*2)).toUInt16.toInt16
-  let pos i : Position := ((BoundedFixed.ofInt16 (f := 0) (word i)).up 16).widen (-(2^31)) (2^31)
-  let delta i : Delta := ((BoundedFixed.ofInt16 (f := 10) (word i)).up 16).widen (-(2^21)) (2^21)
-  ⟨pos 0, pos 1, delta 2, delta 3⟩
 
 /-- Pack two Q16.16 coordinates. The two bytes wrap individually here.
     Adding the packed offset below deliberately carries into the next row. -/
@@ -61,18 +45,6 @@ private def flash (t : Fin 2000) (c : Color) : Color :=
   c.map fun v =>
     let value := (v.val * (63 - fade) + fade * 63) / 63 + (15 - frame) * 5
     Fin.ofNat 64 (min 63 value)
-
-structure Portrait where
-  page : Pixels 320 200
-  palette : Palette
-  lensPath : Bytes (4 * 715)
-  private motion : Vector Pose 2000
-
-/-- The first 715 pairs move the lens. The remaining 2,000 records
-    contain four signed words per rotation frame. -/
-def Portrait.ofTrack (page : Pixels 320 200) (palette : Palette) (track : Bytes (4*715 + 8*2000))
-    (_bank : page.toArray.all (· < 64) = true := by native_decide) : Portrait :=
-  ⟨page, palette, track.slice 0 (4*715), Vector.ofFn (pose (track.slice (4*715) (8*2000)))⟩
 
 /-- Crop the same page used for refraction to the square, wrapping texture. -/
 private def texture (page : Pixels 320 200) : Texture :=

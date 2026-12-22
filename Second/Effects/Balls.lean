@@ -76,11 +76,11 @@ private def launches : Vector (Fin 512 × Launch) 2359 :=
   path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (88+i)), p)
 
 private def inject (cloud : Cloud n) : Cloud n :=
-  match launches[n]? with
-  | none => cloud
-  | some (slot, p) =>
+  if h : n < 2359 then
+    let (slot, p) := launches[n]
     let fresh : Particle n := { p with vy := p.vy.widen _ _ (by omega) (by omega) }
     cloud.set slot.val fresh
+  else cloud
 
 private def bounce (p : Particle n) (gravity : Gravity) : Particle (n+1) :=
   let vy : Speed (n+1) := (p.vy.add gravity).widen _ _ (by omega) (by omega)

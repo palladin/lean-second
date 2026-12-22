@@ -1,3 +1,4 @@
+import AssetCompiler.Data
 import AssetCompiler.Pattern
 
 open Second Second.Audio

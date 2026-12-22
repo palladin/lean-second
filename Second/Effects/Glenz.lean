@@ -1,5 +1,5 @@
 import Second.Effects.Logo
-import Second.Data
+import Second.Assets
 import Second.Geometry
 import Second.Trig
 
@@ -296,8 +296,9 @@ private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
     else Color.blend (.gray 30) (4*min 32 (t-1)) title.palette[i]
   ⟨320,400,pixels,colors⟩
 
-def scene (title : Logo.Picture) (platform : Page) (colors : Palette)
-    (_low : platform.toArray.all (· < 16) = true := by native_decide) : Scene 3074 :=
+def scene (title : Logo.Picture) (board : Platform) : Scene 3074 :=
+  let platform := board.pixels
+  let colors := board.colors
   let settled := checkerboard platform heights[176]
   let initial : Palette := Vector.ofFn fun i =>
     if i.val < 16 then colors[i] else

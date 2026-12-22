@@ -41,17 +41,18 @@ structure Mesh (vertices faces : Nat) where
 
 /-- A direction has no translation and retains fourteen fractional bits. -/
 structure Normal (basis : Space) where
+  private mk ::
   direction : Row 14
 
-def normal (x y z : Int) : Normal basis :=
-  ⟨#v[.literal x rfl, .literal y rfl, .literal z rfl]⟩
+def normal (x y z : Int16) : Normal basis :=
+  ⟨#v[.literal x.toInt rfl, .literal y.toInt rfl, .literal z.toInt rfl]⟩
 
 private def dot (a b : Row 14) : Fixed .scalar 28 :=
   a[0].scale b[0] + a[1].scale b[1] + a[2].scale b[2]
 
-def Normal.brightness (n light : Normal basis) : Nat :=
-  let v := (dot n.direction light.direction).scale (.literal (f := 0) 128)
-  min 255 ((v.down 0).whole + 128).toNat
+def Normal.brightness (n light : Normal basis) : Fin 256 :=
+  let v := (dot n.direction light.direction).wrapDword.scale (.literal (f := 0) 128)
+  ⟨min 255 ((v.down 0).whole + 128).toNat, by omega⟩
 
 def Normal.facesEye (n : Normal .camera) (p : Vec .camera) : Bool :=
   let d := n.direction
@@ -62,15 +63,18 @@ structure Affine (src dst : Space) where
   translation : Vec dst
 
 def Affine.point (a : Affine src dst) (v : Vec src) : Vec dst :=
-  a.rotation.apply v + a.translation
+  let p := a.rotation.apply v + a.translation
+  ⟨p.x.wrapDword, p.y.wrapDword, p.z.wrapDword⟩
 
 def Affine.direction (a : Affine src dst) (n : Normal src) : Normal dst :=
-  let rotate (row : Row 14) := (dot row n.direction).down 14
+  -- Vertex rotation uses dwords, normal rotation uses their signed low words.
+  let rotate (row : Row 14) :=
+    ((dot (row.map Fixed.wrapWord) n.direction).wrapDword.down 14).wrapWord
   ⟨#v[rotate a.rotation.x, rotate a.rotation.y, rotate a.rotation.z]⟩
 
 def Affine.compose (a : Affine mid dst) (b : Affine src mid) : Affine src dst :=
   let row (r : Row 14) : Row 14 := Vector.ofFn fun i =>
-    (dot r #v[b.rotation.x[i], b.rotation.y[i], b.rotation.z[i]]).down 14
+    (dot r #v[b.rotation.x[i], b.rotation.y[i], b.rotation.z[i]]).wrapDword.down 14
   ⟨⟨row a.rotation.x, row a.rotation.y, row a.rotation.z⟩, a.point b.translation⟩
 
 end Second.Geometry

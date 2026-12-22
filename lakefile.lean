@@ -30,16 +30,15 @@ target sourceBytes pkg : Array FilePath := do
       IO.FS.writeFile (dir / name) packed
   return Job.collectArray jobs
 
-lean_lib Media where
-  needs := #[sourceBytes]
-
-target waveTables pkg : Array FilePath := do
+target textInputs pkg : Array FilePath := do
   let names : Array FilePath := #["LSINI4.INC", "LSINI16.INC", "PSINI.INC", "PTAU.INC", "SPLINE.INC"]
-  return Job.collectArray (← names.mapM fun name => inputTextFile (pkg.dir / "assets" / name))
+  let assets ← names.mapM fun name => inputTextFile (pkg.dir / "assets" / name)
+  let timing ← (#["U2A.txt", "U2E.txt"] : Array FilePath).mapM fun name => inputTextFile (pkg.dir / "timing" / name)
+  return Job.collectArray (assets ++ timing)
 
 lean_lib AssetCompiler where
   globs := #[.submodules `AssetCompiler]
-  needs := #[sourceBytes, waveTables]
+  needs := #[sourceBytes, textInputs]
 
 lean_exe assetc where
   root := `CompileAssets

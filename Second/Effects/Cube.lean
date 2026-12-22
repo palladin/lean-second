@@ -1,5 +1,4 @@
-import Media
-import Second.Data
+import ShowAssets
 import Second.Geometry
 import Second.Scene
 
@@ -7,11 +6,7 @@ namespace Second.Cube
 
 open Geometry
 
-private def tables := Data.regions 223376 Media.cube
-private def knots := tables.slice 0x13894 (1088*2)
-private def angles := tables.slice 0x28b10 (10240*2)
-
-private def sine (i : Int) := angles.signed (2*(i%8192).toNat) (by omega)
+private def sine (i : Int) := Embedded.angles[(i%8192).toNat]'(by omega) |>.toInt
 private def wave (n : Int) := (sine (n*16)*127).tdiv 32759
 
 private def texture : Pixels 256 64 := Vector.ofFn fun i =>
@@ -54,12 +49,12 @@ private def product (value coefficient : Int) :=
 
 /-- Four neighboring knots supply the translation, orientation and
     direction of the moving light. Each coefficient has 15 fraction bits. -/
-private def camera (coeff : Bytes 2048) (time : Fin 2001) : Vector Int 8 :=
+private def camera (time : Fin 2001) : Vector Int 8 :=
   let pos := 1024+4*time.val
   Vector.ofFn fun axis =>
     let weighted (i : Fin 4) :=
       let k := 8*(pos/256+3-i.val)+axis.val
-      product (knots.signed (2*k)) (coeff.signed (2*(pos%256+256*i.val)))
+      product Embedded.knots[k].toInt Embedded.spline[pos%256+256*i.val].toInt
     ((weighted 0 + weighted 1 + weighted 2 + weighted 3).down 0).whole
 
 private def orientation (sine : Int → Int) (p : Vector Int 8) : Matrix .model .camera 15 :=
@@ -210,10 +205,10 @@ private def illuminate (palette : Palette) (band : Fin 3) (level : Int) : Palett
     out := out.set k color (by omega)
   return out
 
-private def spin (coefficients : Bytes 2048) (t : Fin 2001) (state : State) :
+private def spin (t : Fin 2001) (state : State) :
     Frame × State := Id.run do
   let pan := 2*(t.val%2)
-  let pose := camera coefficients t
+  let pose := camera t
   let light := lighting pose
   let vs := transform pose pan
   let mut page : Page := .replicate _ 0
@@ -237,9 +232,9 @@ private def spin (coefficients : Bytes 2048) (t : Fin 2001) (state : State) :
     page[640*(i.val/960) + 160+pan+i.val%320]
   return (⟨320,400,pixels,next.colors⟩,next)
 
-def scene (coefficients : Bytes 2048) : Scene 2004 :=
+def scene : Scene 2004 :=
   Scene.stateful ({} : State) fun t state =>
-    if h : 0 < t.val ∧ t.val < 2001 then spin coefficients ⟨t.val,h.2⟩ state
+    if h : 0 < t.val ∧ t.val < 2001 then spin ⟨t.val,h.2⟩ state
     else (.black 320 400,state)
 
 end Second.Cube

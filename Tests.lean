@@ -1,6 +1,11 @@
 import Second.Demo
 import Second.Headless
 import AssetCompiler.Inputs
+import AssetCompiler.Flights
+import AssetCompiler.Opening
+import AssetCompiler.Tables
+import AssetCompiler.Tunnel
+import AssetCompiler.Timing
 
 open Second
 
@@ -66,15 +71,15 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #guard_msgs (drop info) in
 #check_failure (BoundedFixed.ofScaled 128 : BoundedFixed .pixel 0 (-128) 127)
 #guard_msgs (drop info) in
-#check_failure Tunnel.scene Embedded.path (Embedded.tunnel.slice 0 35327)
+#check_failure AssetCompiler.Tunnel.geometry AssetCompiler.Source.path (AssetCompiler.Source.tunnel.slice 0 35327)
 #guard_msgs (drop info) in
-#check_failure Zoom.Portrait.ofTrack Embedded.portrait.page Embedded.title.palette Embedded.path
+#check_failure (fun (p : Zoom.Portrait) (xs : Vector Zoom.Pose 1999) => { p with motion := xs })
 #guard_msgs (drop info) in
-#check_failure Embedded.tunnel.word 35327
+#check_failure AssetCompiler.Source.tunnel.word 35327
 #guard_msgs (drop info) in
 #check_failure (fun (clip : Audio.Clip 1) (start : Fin 2) => { clip with repeatFrom := some start })
 #guard_msgs (drop info) in
-#check_failure (fun (clip : Audio.Clip 1) => { clip with pcm := Embedded.tunnel })
+#check_failure (fun (clip : Audio.Clip 1) => { clip with pcm := AssetCompiler.Source.tunnel })
 
 private def arithmetic : IO Unit := do
   let product : Fixed .pixel 30 Int64 := position.scale half
@@ -215,20 +220,23 @@ example : ¬ Tracker.Event.Valid { channel := 0, instrument := 45 } introduction
 #guard_msgs (drop info) in
 #check_failure (Source.prelude : Tracker.File Tracker.main)
 #guard_msgs (drop info) in
-#check_failure Flight.Decode.model (edit Source.model1 36 0)
+#check_failure AssetCompiler.Flight.model (edit Source.model1 36 0)
+-- Even a valid palette index can be too high for the face’s ramp.
 #guard_msgs (drop info) in
-#check_failure Pam.prepare (edit Source.packets 0 0) Embedded.fire
+#check_failure AssetCompiler.Flight.model (edit Source.model1 4760 241)
 #guard_msgs (drop info) in
-#check_failure Flight.Decode.prepare .landing Prologue.hangar.models
+#check_failure Opening.explosionArt (edit Source.packets 0 0) Opening.fire
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Flight.prepare .landing Embedded.hangar.models
   (edit Source.objects 786 4) Source.scenes Source.flight
 #guard_msgs (drop info) in
-#check_failure Flight.Decode.prepare .landing Prologue.hangar.models
+#check_failure AssetCompiler.Flight.prepare .landing Embedded.hangar.models
   Source.objects Source.scenes (edit Source.flight 16080 0)
 #guard_msgs (drop info) in
-#check_failure Flight.Decode.prepare .city City.flight.models
+#check_failure AssetCompiler.Flight.prepare .city City.flight.models
   Media.city Media.directory (edit Media.motion 77068 0)
 #guard_msgs (drop info) in
-#check_failure Flight.Decode.prepare .city City.flight.models
+#check_failure AssetCompiler.Flight.prepare .city City.flight.models
   (edit Media.city 786 43) Media.directory Media.motion
 #guard_msgs (drop info) in
 #check_failure Data.regions 426384 (edit Media.cards 0 0)
@@ -334,6 +342,22 @@ private def checkVisuals : IO Unit := do
   moving Credits.credits 154 5360 "credit cards"
   moving Credits.roll 540 11202 "end scroll"
 
+-- Every smoothly shaded corner needs its own valid normal.
+#guard_msgs (drop info) in
+#check_failure (fun (ns : Vector (Fin 7) 2) => (Flight.Shading.gouraud ns : Flight.Shading 7 3))
+#guard_msgs (drop info) in
+#check_failure (fun (ns : Vector (Fin 8) 3) => (Flight.Shading.gouraud ns : Flight.Shading 7 3))
+#guard_msgs (drop info) in
+#check_failure (fun (view : Geometry.Affine .world .camera) => Flight.Placement.visible view)
+#guard_msgs (drop info) in
+#check_failure (fun (v : Geometry.Vec .world) (view : Geometry.Affine .model .world) => view.point v)
+#guard_msgs (drop info) in
+#check_failure Embedded.column 1 4 "A"
+#guard_msgs (drop info) in
+#check_failure Embedded.column 2 4 "𐀀"
+#guard_msgs (drop info) in
+#check_failure Embedded.strokes #v[14] #v[13] (⟨⟨#[1]⟩, rfl⟩ : Bytes 1)
+
 -- Equal numbers on different clocks are different positions.
 #guard_msgs (drop info) in
 #check_failure sampleAt (1 : Instant .tracker)
@@ -396,9 +420,9 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (t : Timeline 32000) => Show.mk t (.cue 0 32000 Embedded.song))
 #guard_msgs (drop info) in
-#check_failure (fun (m : Bytes 8001) => Techno.scene Embedded.rings m Embedded.troll Soundtrack.barPeriod)
+#check_failure (fun (m : Bytes 8001) => AssetCompiler.Tables.maps AssetCompiler.Source.rings m)
 #guard_msgs (drop info) in
-#check_failure (fun (b : Bytes 8192) => Plasma.wave b)
+#check_failure (fun (b : Vector (Fin 2049) 8192) => (b : Plasma.Wave))
 #guard_msgs (drop info) in
 #check_failure (fun (r : Headless.Report false 0 7) => r.pcm)
 #guard_msgs (drop info) in
@@ -522,6 +546,81 @@ private def introMusic : IO Unit := do
   check intro 5539 (sampleAt 5539 + (5309 : Duration .output)) (by decide)
   check Soundtrack.mainTrack 8033 (sampleAt 8033 + (5309 : Duration .output)) (by decide)
 
+#guard_msgs (drop info) in
+#check_failure (Flight.Schedule.Image.pad : Flight.Schedule.Image .city)
+#guard_msgs (drop info) in
+#check_failure Flight.Schedule.city #v[(1 : Duration .tracker)]
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.costs 3 "12"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.costs 2 "26"
+#guard_msgs (drop info) in
+#check_failure (⟨1,2,(0 : UInt16)⟩ : Flight.Projected)
+
+private def pageTiming : IO Unit := do
+  let slots := Flight.Schedule.landing #v[0,0,0,0,0]
+  expect (slots.map (·.slot.val) == #[0,1,2,3,0] &&
+          slots.map (·.latch.val) == #[16,17,18,19,26])
+    "page retirement, writer stall and signed moving average"
+  let trial := Flight.Schedule.city #v[0,4,1,0]
+  let index (image : Flight.Schedule.Image .city) := match image with | .pose i => i.val
+  expect (trial.map (·.slot.val) == #[1,2,3,0] && trial.map (·.latch.val) == #[2,5,8,9] &&
+          trial.map (index ·.image) == #[0,0,2,2])
+    "early page, missed swap, late pose skip and slot rollover"
+  let land := Flight.Schedule.landing Embedded.landingCosts
+  let city := Flight.Schedule.city Embedded.cityCosts
+  expect (land.size == 114 && city.size == 2059) "all calibrated submissions consumed"
+  let visible := Flight.Schedule.scanout 505 16 .pad land
+  let pos := visible.map fun frame => match frame with | .pad => 0 | .pose i => i.val+1
+  expect (pos[0] == 0 && pos[22] == 18 && pos[23] == 23 && pos[25] == 24 &&
+          pos[26] == 26 && pos[503] == 503) "landing display cadence"
+  -- Pose takes a scene boundary, one past the refresh just presented.
+  expect (City.pose 34 == 15 && City.pose 35 == 16 &&
+          City.pose 516 == 255 && City.pose 517 == 257 && City.pose 3617 == 1800)
+    "city repeats, catch-up and final hold"
+  let showCity := visuals.city.frameAt
+  expect ((showCity 73).height == 400 && (showCity 77).height == 200 &&
+          (showCity 3895).palette[255] == Color.black &&
+          (showCity 3896).palette[255] == Color.gray 4 &&
+          (showCity 3911).palette.toArray.all (· == Color.white))
+    "VGA stride and sixteen DAC writes starting at index 255"
+
+private def scanConversion : IO Unit := do
+  let base : Fixed .world 0 := .literal 32768
+  let wide : Fixed .world 0 := .literal 2147483648
+  expect (base.wrapWord.whole == -32768 && wide.wrapDword.whole == -2147483648)
+    "signed word and dword wrap"
+  let normal : Geometry.Normal .camera := Geometry.normal 16384 0 0
+  expect (normal.brightness normal == 255 &&
+          normal.brightness (Geometry.normal (-16384) 0 0) == 0 &&
+          normal.brightness (Geometry.normal 0 16384 0) == 128) "Q14 lighting and saturation"
+  expect ((Flight.Ramp.narrow 240).color 255 == 255 &&
+          (Flight.Ramp.wide 225).color 255 == 255 &&
+          (Flight.Ramp.wide 32).color 0 == 33) "palette ramp endpoints"
+  let dark := Flight.Intensity.index 0
+  let light := Flight.Intensity.index 255
+  expect (dark.delta light == 256 && (dark.advance (-1)).sample == 255)
+    "signed difference of unsigned Q8.8 shades"
+  let point (x y : Int) (ink : UInt8) : Flight.Projected := ⟨x,y,.index ink⟩
+  let black : Flight.Page := .replicate _ 0
+  let window := Flight.Raster.fill black
+    #[point (-10) 10 5, point 330 10 5, point 330 190 5, point (-10) 190 5]
+  expect (window.atXY 0 25 == 5 && window.atXY 318 173 == 5 &&
+          window.atXY 0 24 == 0 && window.atXY 318 174 == 0 && window.atXY 319 25 == 0)
+    "half-open clipped viewport"
+  let ramp := Flight.Raster.fill black
+    #[point 2 25 24, point 10 25 8, point 10 27 8, point 2 27 24]
+  expect (ramp.atXY 2 25 == 22 && ramp.atXY 9 25 == 8 && ramp.atXY 10 25 == 0)
+    "steep Gouraud spans advance before sampling"
+  let turn := Flight.Raster.fill black
+    #[point 10 25 7, point 40 36 7, point 28 31 7, point 15 32 7]
+  expect (turn.atXY 12 27 == 7 && turn.atXY 26 32 == 0) "stop each edge at the first upward turn"
+  let city := Flight.render City.flight (.replicate _ 255)
+  let near := city ⟨497,by decide⟩
+  let folded := city ⟨1575,by decide⟩
+  expect (near.atXY 117 150 == 35 && folded.atXY 183 95 == 151)
+    "near clipping and a concave city face"
+
 private def prologue : IO Unit := do
   let s := Second.visuals
   let first := demo.timeline.chapters.take 5
@@ -533,18 +632,18 @@ private def prologue : IO Unit := do
           (frame 1000).palette.toArray.all (· == .black)) "title lettering and fade"
   expect ((frame 2890).pixels.toArray == (frame 2898).pixels.toArray &&
           (frame 2890).pixels.toArray != (frame 2899).pixels.toArray) "nine-tick pan"
-  expect ((frame 5537).height == 200 && (frame 5538).rgb == (s.approach.frameAt 0).rgb)
+  expect ((frame 5537).height == 400 && (frame 5538).rgb == (s.approach.frameAt 0).rgb)
     "landscape to landing palette"
-  expect (Landing.visible 0 == 0 && Landing.visible 11 == 11 &&
-          Landing.visible 504 == 504) "landing display cadence"
-  let pad := s.approach.frameAt 0
+  expect ((s.approach.frameAt 70).height == 400 && (s.approach.frameAt 74).height == 200)
+    "landscape stride change"
+  let pad := s.approach.frameAt 1049
   let ship := s.approach.frameAt 1120
   let flyby := s.approach.frameAt 1334
   expect (ship.rgb != pad.rgb && flyby.rgb != pad.rgb && flyby.rgb != ship.rgb) "landing geometry"
   let last := s.approach.frameAt 1554
   let before := s.impact.frameAt 195
   expect (last.rgb == pad.rgb && before.rgb == last.rgb) "PAM inherits the landing pad"
-  let impact := Pam.scene Prologue.explosion pad
+  let impact := Pam.scene Embedded.explosion pad
   for h : i in [:3] do
     have : i < 3 := h.upper
     let tick : Fin 379 := ⟨200+4*i,by omega⟩
@@ -656,6 +755,8 @@ def main : IO Unit := do
   tracker
   introMusic
   reprise
+  pageTiming
+  scanConversion
   prologue
   lineup
   splice demo ⟨"transition",7643,500,by decide⟩ 5

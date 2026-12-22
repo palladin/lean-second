@@ -1,25 +1,8 @@
-import Second.Bytes
+import Second.Assets
 import Second.Scene
 import Second.Effects.Bars
 
 namespace Second.Techno
-
-/-- Each EGA scanline holds the bitplanes side by side. The two maps
-    share a center, so reflecting a quadrant completes both circles. -/
-private abbrev Map := Pixels 640 400
-
-private def maps (rings : Bytes 24000) (mask : Bytes 8000) : Map × Map := Id.run do
-  let mut base := Vector.replicate (640*400) (0 : UInt8)
-  let mut overlay := base
-  for h : i in [:640*400] do
-    let x := min (i%640) (639-i%640)
-    let y := min (i/640) (399-i/640)
-    let bit (b : UInt8) := (b >>> (7-x%8).toUInt8) &&& 1
-    let plane (p : Fin 3) := bit (rings.get ⟨120*y + 40*p.val + x/8, by omega⟩)
-    let top := bit (mask.get ⟨40*y + x/8, by omega⟩)
-    base := base.set i (plane 0 ||| (plane 1 <<< 1) ||| (plane 2 <<< 2))
-    overlay := overlay.set i (top <<< 3)
-  return (base, overlay)
 
 private def chase (n : Nat) : Palette := Vector.ofFn fun i =>
   let light (peak : Nat) :=
@@ -61,8 +44,8 @@ private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
       pixels := pixels.set (320*y+x) p (by omega)
   return pixels
 
-private def rings (picture : Bytes 24000) (mask : Bytes 8000) : Scene 1261 :=
-  let (base, overlay) := maps picture mask
+private def rings (maps : Maps) : Scene 1261 :=
+  let ⟨base, overlay⟩ := maps
   let center : Pixels 320 200 := Vector.ofFn fun i =>
     base.get ⟨640*(100+i.val/320) + 160 + i.val%320, by omega⟩
   let first : Pixels 320 200 := Vector.ofFn fun i =>
@@ -80,9 +63,9 @@ private def rings (picture : Bytes 24000) (mask : Bytes 8000) : Scene 1261 :=
       let pal := (interference (n-9)).map (Color.blend .white flash)
       ⟨320, 200, if n == 0 then first else scan base overlay n, pal⟩
 
-def scene (picture : Bytes 24000) (mask : Bytes 8000) (troll : Logo.Picture)
+def scene (maps : Maps) (troll : Logo.Picture)
     (period : Period .source) : Scene 4006 :=
-  (rings picture mask)
+  (rings maps)
     |>.seq (Bars.scene period)
     |>.seq (Scene.draw (PanicEnd.entrance troll))
 

@@ -87,4 +87,8 @@ def Frame.rgb (frame : Frame) : ByteArray := Id.run do
     rgb := ((rgb.push r).push g).push b
   return rgb
 
+def Color.dac (n : Nat) : Fin 64 := ⟨min n 63, by omega⟩
+
+def Frame.black (w h : Nat) : Frame := ⟨w,h,.replicate _ 0,.replicate _ .black⟩
+
 end Second

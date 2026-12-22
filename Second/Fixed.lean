@@ -62,6 +62,11 @@ namespace Fixed
 
 @[inline] def ofWhole (n : α) : Fixed u 0 α := ⟨n⟩
 
+/-- VISU stores a signed word or dword after selected operations.
+    Preserve the binary point when the register discards high bits. -/
+@[inline] def wrapWord (v : Fixed u f) : Fixed u f := ⟨v.raw.toInt16.toInt⟩
+@[inline] def wrapDword (v : Fixed u f) : Fixed u f := ⟨v.raw.toInt32.toInt⟩
+
 /-- Euclidean decomposition with a nonnegative fractional remainder. -/
 def split [Binary α] (x : Fixed u f α) : Int × Fin (2^f) :=
   let n := Binary.decode x.raw

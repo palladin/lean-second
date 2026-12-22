@@ -84,15 +84,44 @@ The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs 
 
 [Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports. The [tests](Tests.lean) compare each chapter's audio with the corresponding slice of a continuous render and check frame and sample agreement across selected cuts.
 
+## Compiled assets
+
+The [build tool](CompileAssets.lean) reads all source formats. It expands the tracker patterns, graphic packets, fonts, projection maps, lens passes, lookup tables and both 3D routes. [Source](AssetCompiler/Source.lean) and [Media](AssetCompiler/Media.lean) belong to the compiler. Lake links the resulting `ShowAssets` module into the player.
+
+The compiler emits [typed records](Second/Assets.lean) and columns of values with shared bounds. [Column constructors](Second/Embedded.lean) check literal lengths and ranges at build time with `native_decide`. At startup, the player constructs Lean vectors from these literals. Only the compiler reads the original files.
+
+Each [flight mesh](Second/Flight/Model.lean) has a normal for every Gouraud corner, a palette ramp whose brightest shade fits in eight bits and nine permutations of its own faces. The [decoder](AssetCompiler/Flight.lean) resolves missing-normal markers and compressed matrix deltas before a mesh can be rendered.
+
+## Landing and city
+
+The [scheduler](Second/Flight/Schedule.lean) tracks the producer, the next display interrupt and the release time of each of four video pages. The display waits for both a finished page and the previous page’s minimum hold. If drawing finishes after interrupt `C` and the current page started at `L` with a hold of `H`, the next page becomes visible at `max(C + 1, L + H)`. The old page becomes writable at the following interrupt.
+
+The [landing](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/C/U2A.C#L327-L336) averages signed lateness before imposing a one-refresh minimum. The [city](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/C/U2E.C#L433-L445) advances a pose for every two ticks of lateness, rounding up. A pose can be drawn repeatedly or skipped.
+
+The timing tables contain one digit per draw, covering [114 landing draws](timing/U2A.txt) and [2,059 city draws](timing/U2E.txt). Each digit estimates how many video interrupts elapsed while drawing, excluding waits for a free page. The [timing compiler](AssetCompiler/Timing.lean) checks the lengths and range. The scheduler computes the poses and swap times from these inputs.
+
+The recording shows when pictures change. CPU completion times are inferred. Calibration compared successive recorded pictures with the rendered poses and searched for draw durations that reproduced the observed changes under the four-page rules. Where several sequences fit, the search favored short landing draws and city draws close to two refreshes. The last indistinguishable city poses use two refreshes each.
+
+[Transforms](Second/Geometry.lean) distinguish model, world and camera coordinates. Points include translation. Normals use signed word coefficients and Q14 rotation. The [renderer](Second/Flight/Render.lean) divides only camera points at or beyond the near plane. The [scan converter](Second/Flight/Raster.lean) clips vertically before horizontally, preserves the first shade at coincident intersections and follows both sides until either turns upward. It uses Q16.16 edge positions and Q8.8 shades. The original routines for [transformation](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/ACALC.ASM), [clipping](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/ADRAWCLP.ASM), [edge traversal](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/ADRAW.ASM) and [filling](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/VISU/AVIDFILL.ASM) document the hardware behavior.
+
+### Comparison with the calibration run
+
+The comparison uses the first picture at 5.102676 seconds as the origin and rounds each timestamp to the nearest 70.086 Hz tick. The counts below include every complete frame in each chapter. Each chapter had one partial scan during its video mode change, excluded here. Displayed pixels are compared in six-bit RGB after palette lookup.
+
+| Chapter | Complete frames | Exact pictures | Different displayed pixels |
+| --- | ---: | ---: | ---: |
+| Landing, including the handoff from the landscape | 1,554 | 1,550 | 59 of 104,128,000 |
+| City, including the opening and flash | 3,911 | 3,911 | 0 of 255,168,000 |
+
+These results measure agreement with the DOSBox run used for calibration. Other machines can draw at different speeds. The landing differences occur on three refreshes during the page conversion and one at the end of the approach. Unused palette entries can differ even when displayed colors agree.
+
 ## Source material
 
 The 96 files in [assets](assets) total 3,318,140 bytes. The local project archive supplied the source data. The retail DOSBox run in `SRReference.zip` supplied timing measurements for the scene changes, illustrated credit pauses and audio clock. Lean computes the frames and music during playback. Neither archive is required at runtime.
 
-The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids and plasma. The city renders two refreshes per pose. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
+The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids and plasma. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
 
 The [portrait decoder](AssetCompiler/PBM.lean) reads the artist’s `LENS/LENSPIC.BBK` directly. Its 320 × 200 indexed image matches the retail recording, including the pentagram on the forehead. The development file `LENS.EXB` has the same palette and differs at 2,058 pixels. The reveal, refraction and rotating zoom all use the same decoded portrait.
-
-The [asset compiler](CompileAssets.lean) expands pictures, tracker rows and motion tables. [Media](Media.lean) embeds the other scene inputs, including the city models with their individual byte lengths. The [flight decoder](Second/Flight/Model.lean) checks model references and camera motion for both routes. The [renderer](Second/Flight/Render.lean) shares clipping and polygon drawing between them.
 
 | Original directories | Data used |
 | --- | --- |

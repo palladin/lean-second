@@ -1,4 +1,4 @@
-import Second.Prologue
+import ShowAssets
 import Second.Soundtrack
 import Second.Show
 import Second.Effects.Stars
@@ -7,20 +7,17 @@ namespace Second
 
 /-- Each effect receives embedded data with its own checked dimensions. -/
 def visuals : Visuals where
-  landscape := Alku.scene Prologue.opening
-  approach := Landing.scene Prologue.hangar Prologue.pad Embedded.lights
-  impact := Pam.scene Prologue.explosion ⟨320,200,Prologue.pad,Embedded.lights⟩
+  landscape := Alku.scene Embedded.opening
+  approach := Landing.scene Embedded.hangar Embedded.pad Embedded.lights
+    Embedded.landingCosts (Alku.horizon Embedded.opening)
+  impact := Pam.scene Embedded.explosion ⟨320,200,Embedded.pad,Embedded.lights⟩
   title := Embedded.title
-  glenz := Glenz.scene Embedded.title Embedded.platform Embedded.platformPalette
-  tunnel := Tunnel.scene Embedded.path Embedded.tunnel
-  techno := Techno.scene Embedded.rings Embedded.mask Embedded.troll Soundtrack.barPeriod
+  glenz := Glenz.scene Embedded.title Embedded.platform
+  tunnel := Tunnel.scene Embedded.tunnel
+  techno := Techno.scene Embedded.rings Embedded.troll Soundtrack.barPeriod
   panic := PanicEnd.scene Embedded.troll
   portrait := Embedded.portrait
-  plasma := Plasma.scene {
-    narrow := Plasma.wave Embedded.narrow
-    broad := Plasma.wave Embedded.broad
-    phase := Plasma.levels Embedded.phase 128
-    ramp := Plasma.levels Embedded.ramp 64 } Embedded.spline
+  plasma := Plasma.scene Embedded.plasma
   ice := Ice.scene Embedded.ice
   city := City.scene Embedded.ice
   logo := Embedded.logo

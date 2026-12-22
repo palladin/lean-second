@@ -1,5 +1,5 @@
 import Second.Effects.Logo
-import Second.Data
+import Second.Video
 import Second.Trig
 
 namespace Second.PanicEnd
