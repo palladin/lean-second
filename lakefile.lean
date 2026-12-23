@@ -76,13 +76,19 @@ private def macOSPlatform : IO String := do
   let sdk ← IO.Process.run { cmd := "xcrun", args := #["--show-sdk-version"] }
   return s!"-Wl,-platform_version,macos,{minimum},{sdk.trimAscii}"
 
--- Use SDL's archive when available on macOS. Avoid putting Homebrew's
--- library directory ahead of the archives shipped with the Lean toolchain.
+private def sdlLibrary (name : String) : IO FilePath := do
+  let dir ← IO.Process.run { cmd := "pkg-config", args := #["--variable=libdir", "sdl2"] }
+  return FilePath.mk dir.trimAscii.toString / name
+
+-- Lean's linker uses its own sysroot. Select SDL directly without putting
+-- the host's compiler runtime ahead of the libraries bundled with Lean.
 private def sdlLinkArgs : IO (Array String) := do
+  if Platform.isLinux then
+    let shared ← sdlLibrary "libSDL2.so"
+    if ← shared.pathExists then return #[shared.toString]
   if Platform.isOSX then
     let platform ← macOSPlatform
-    let dir ← IO.Process.run { cmd := "pkg-config", args := #["--variable=libdir", "sdl2"] }
-    let archive := FilePath.mk dir.trimAscii.toString / "libSDL2.a"
+    let archive ← sdlLibrary "libSDL2.a"
     if ← archive.pathExists then
       let sdk ← IO.Process.run { cmd := "xcrun", args := #["--show-sdk-path"] }
       let root := sdk.trimAscii.toString
@@ -106,14 +112,15 @@ lean_exe second where
   moreLinkObjs := #[sdlObject]
   moreLinkArgs := run_io sdlLinkArgs
 
-/-- Build, sign and check the local macOS app. -/
+/-- Package the native player and test it outside the checkout. -/
 script app do
-  unless Platform.isOSX do
-    IO.eprintln "The app bundle requires macOS."
+  unless Platform.isOSX || Platform.isLinux do
+    IO.eprintln "Packaging supports macOS and Linux x86-64."
     return 1
   let pkg ← getRootPackage
   let player ← runBuild second.fetch
-  env "python3" #[(pkg.dir / "tools" / "package_macos.py").toString,
+  let packager := if Platform.isOSX then "package_macos.py" else "package_linux.py"
+  env "python3" #["-B", (pkg.dir / "tools" / packager).toString,
     player.toString, toString pkg.version]
 
 @[test_driver]

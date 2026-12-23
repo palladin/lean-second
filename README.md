@@ -6,9 +6,28 @@ A Lean 4 port of [Future Crew’s 1993 demo](https://github.com/mtuomi/SecondRea
   <img src="docs/lnszoom.png" width="640" alt="A blue lens magnifies one glowing eye of the demon in Second Reality.">
 </p>
 
-## Try it on macOS
+## Run on Linux x86-64
 
-Use the [pinned Lean toolchain](lean-toolchain), Xcode command line tools, `pkg-config` and SDL2. From the repository root, build the player and try two seconds of the tunnel with sound.
+The Linux archive includes the artwork and music. On Debian 12 or Ubuntu 24.04, install the SDL2 runtime and run the player from the directory containing the archive.
+
+```sh
+sudo apt install libsdl2-2.0-0
+tar -xzf second-reality-0.1.0-linux-x86_64.tar.gz
+cd second-reality-0.1.0-linux-x86_64
+./second
+```
+
+The standalone player accepts the same options as `lake exe second` below.
+
+## Build from source on Linux or macOS
+
+Use the [pinned Lean toolchain](lean-toolchain). On Debian or Ubuntu, install the build dependencies with
+
+```sh
+sudo apt install build-essential pkg-config libsdl2-dev python3
+```
+
+On macOS, install the Xcode command line tools, `pkg-config` and SDL2. From the repository root on either system, build the player and try two seconds of the tunnel with sound.
 
 ```sh
 lake build second
@@ -32,11 +51,21 @@ Each chapter starts with its music in position. One tick is one video refresh at
 lake exe second --part lnszoom --ticks 128 --snapshot portrait.ppm --wav portrait.wav
 ```
 
-## Build the app or run the tests
+## Package and test
 
-With Python 3 and the static SDL2 library installed, `lake run app` builds and checks the local macOS app. Launch it with `open ".lake/build/Second Reality.app"`.
+With Python 3 installed, `lake run app` checks the standalone player outside the source tree. On Linux x86-64 it creates a tarball in `.lake/build/`. On macOS it uses static SDL2 to build a signed app. Launch it with `open ".lake/build/Second Reality.app"`.
 
-Run `lake test` for headless checks of all three playback modes.
+To build the Linux archive from another host, use Docker with Linux amd64 support. The build downloads and checks the pinned Lean release and writes the archive to `build/linux-x86_64/`.
+
+```sh
+docker build --platform linux/amd64 --output type=local,dest=build/linux-x86_64 .
+```
+
+Run `lake test` for headless checks of all three playback modes and `python3 tools/check_sdl.py` to compare SDL audio with WAV exports. To run both in Linux without exporting a build image, use
+
+```sh
+docker build --platform linux/amd64 --target test --output type=cacheonly .
+```
 
 ## Code and credits
 

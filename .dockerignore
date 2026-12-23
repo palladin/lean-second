@@ -1,0 +1,12 @@
+*
+!lean-toolchain
+!lakefile.lean
+!lake-manifest.json
+!*.lean
+!AssetCompiler/
+!Second/
+!assets/
+!timing/
+!native/
+!notices/
+!tools/
