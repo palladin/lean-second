@@ -1,83 +1,101 @@
 import Second.Effects.Cube
-import Second.Scene
+import Second.Plasma.Schedule
 
 namespace Second.Plasma
 
 /-- Each layer advances four independent oscillators on a 12-bit clock. -/
 private abbrev Phase := Vector (Fin 4096) 4
 
-private def layers (stage age : Nat) : Phase × Phase :=
+private inductive Stage where
+  | fire | spectrum | silver
+
+private def layers (stage : Stage) (age : Nat) : Phase × Phase :=
   let seeds : Phase × Phase := match stage with
-    | 1 => (#v[1000,2000,4000,4000], #v[1500,2300,3900,1670])
-    | 2 => (#v[3500,1000,3000,1000], #v[3500,3300,2900,2670])
-    | _ => (#v[1000,2000,3000,4000], #v[3500,2300,3900,3670])
+    | .spectrum => (#v[1000,2000,4000,4000], #v[1500,2300,3900,1670])
+    | .silver => (#v[3500,1000,3000,1000], #v[3500,3300,2900,2670])
+    | .fire => (#v[1000,2000,3000,4000], #v[3500,2300,3900,3670])
   let t := Fin.ofNat 4096 age
   (seeds.1.zipWith (· + ·) #v[0-t, 0-2*t, 2*t, 3*t],
    seeds.2.zipWith (· + ·) #v[0-3*t, 0-2*t, t, 2*t])
 
-@[inline] private def colorIndex (tables : Tables) (p : Phase) (y : Fin 280) (x : Fin 84) : UInt8 :=
+@[inline] private def colorIndex (tables : Tables) (p : Phase) (y : Fin 280) (x : Fin 81) : UInt8 :=
   let u := tables.broad.get ⟨p[1].val + y.val + 320 - 4*x.val, by omega⟩
   let v := tables.narrow.get ⟨p[3].val + y.val + 16*x.val, by omega⟩
   let a := tables.phase.get ⟨p[0].val + 8*x.val + u.val, by omega⟩
   let b := tables.phase.get ⟨p[2].val + 2*y.val + 320 - 4*x.val + v.val, by omega⟩
   UInt8.ofNatLT (a.val+b.val) (by unfold UInt8.size; omega)
 
-/-- The VGA planes repeat every four pixels. A two-pixel pan exposes
-    the first pair from the next group at the right of each repeat. -/
-private def field (tables : Tables) (top pan : Nat) (pair : Phase × Phase) : Pixels 320 400 := Id.run do
+private def oscillators (t : Nat) : Phase × Phase :=
+  if t < 1114 then layers .fire (t-11)
+  else if t < 2149 then layers .spectrum (t-1114)
+  else layers .silver (t-2149)
+
+private def layer (pair : Phase × Phase) : Pass → Phase
+  | .kEven | .kOdd => pair.2
+  | .lEven | .lOdd => pair.1
+
+/-- A store writes four groups on a single row of a pass. Scanout can
+    cross the write position in the middle of a visible line. -/
+private structure Line where
+  ready : Fin (storesPerRow+1)
+  old : Phase
+  new : Phase
+
+@[inline] private def Line.phase (l : Line) (x : Fin 81) : Phase :=
+  if x.val / 4 < l.ready.val then l.new else l.old
+
+private def field (tables : Tables) (scan : Scan) (tick : Nat) (top : Fin 401)
+    (pan : Display.Pan) : Pixels 320 400 := Id.run do
+  let previous := oscillators (tick-1)
+  let current := oscillators tick
+  let updated := oscillators (tick+1)
   let mut pixels := Vector.replicate (320*400) (0 : UInt8)
-  for hy : y in [:min 280 (400-top)] do
-    have : y < min 280 (400-top) := hy.upper
+  for hy : y in [:min 280 (400-top.val)] do
+    have : y < min 280 (400-top.val) := hy.upper
     let row : Fin 280 := ⟨y, by omega⟩
-    let (a,b) := if y%2 == 0 then pair else pair.swap
-    let mut previous : UInt8 × UInt8 := (0,0)
+    let band : Fin 4 := ⟨(top.val+y)/100, by omega⟩
+    let line (pass : Pass) : Line :=
+      let e := scan.exposure band pass
+      let old := if e.stale then previous else current
+      ⟨e.rowStores row, layer old pass, layer updated pass⟩
+    let (a,b) := if y%2 == 0 then (line .lEven, line .kEven) else (line .kOdd, line .lOdd)
+    let pairAt (x : Fin 81) :=
+      (colorIndex tables (a.phase x) row x, colorIndex tables (b.phase x) row x)
+    -- In the shifted field the second pair already belongs to the next group.
+    let mut front := pairAt 0
     for hx : x in [:80] do
       have : x < 80 := hx.upper
-      let pairAt (col : Fin 84) := (colorIndex tables a row col, colorIndex tables b row col)
-      let front := if pan == 0 then pairAt ⟨x,by omega⟩
-                   else if x == 0 then pairAt 0 else previous
-      let back := if pan == 0 then front else pairAt ⟨x+1,by omega⟩
-      let i := 320*(top+y) + 4*x
+      let following := pairAt ⟨x+1,by omega⟩
+      let back := if pan == .aligned then front else following
+      let i := 320*(top.val+y) + 4*x
       pixels := pixels.set i front.1 (by omega)
       pixels := pixels.set (i+1) front.2 (by omega)
       pixels := pixels.set (i+2) back.1 (by omega)
       pixels := pixels.set (i+3) back.2 (by omega)
-      previous := back
-  -- When the display split wraps around the backing store the beam
-  -- reads the first few groups again through a 384-pixel stride.
-  for hy : row in [384:min 400 top] do
-    have : row < min 400 top := hy.upper
-    for hx : col in [:320] do
-      have : col < 320 := hx.upper
-      let pos := (384*(282+row)+col+pan)%256000
-      let x := pos%384/4
-      let y := pos/384
-      if h : x < 84 ∧ y < 280 then
-        let p := if (pos+y)%2 == 0 then pair.1 else pair.2
-        pixels := pixels.set (320*row+col) (colorIndex tables p ⟨y,h.2⟩ ⟨x,h.1⟩) (by omega)
+      front := following
   return pixels
 
-private def colors (tables : Tables) (stage : Fin 3) : Palette := Vector.ofFn fun i =>
+private def colors (tables : Tables) (stage : Stage) : Palette := Vector.ofFn fun i =>
   let x := tables.ramp.get ⟨i.val%64, by omega⟩
   let y := tables.ramp.get ⟨63-i.val%64, by omega⟩
-  match stage.val, i.val/64 with
-  | 0, 0 | 1, 0 => ⟨x,0,0⟩
-  | 0, 1 => ⟨y,0,0⟩
-  | 0, 2 => ⟨0,0,x⟩
-  | 0, _ => ⟨x,0,y⟩
-  | 1, 1 => ⟨y,0,x⟩
-  | 1, 2 => ⟨0,x,y⟩
-  | 1, _ => ⟨x,tables.ramp[63],x⟩
-  | _, 1 => .gray ⟨x.val/2, by omega⟩
-  | _, 2 => .gray ⟨y.val/2, by omega⟩
-  | _, _ => .black
+  match stage, i.val/64 with
+  | .fire, 0 | .spectrum, 0 => ⟨x,0,0⟩
+  | .fire, 1 => ⟨y,0,0⟩
+  | .fire, 2 => ⟨0,0,x⟩
+  | .fire, _ => ⟨x,0,y⟩
+  | .spectrum, 1 => ⟨y,0,x⟩
+  | .spectrum, 2 => ⟨0,x,y⟩
+  | .spectrum, _ => ⟨x,tables.ramp[63],x⟩
+  | .silver, 1 => .gray ⟨x.val/2, by omega⟩
+  | .silver, 2 => .gray ⟨y.val/2, by omega⟩
+  | .silver, _ => .black
 
 /-- At each palette switch only the high byte is cleared. The retained
     low byte carries the rounding phase from the preceding fade. -/
 private def fades (tables : Tables) : Vector Palette 192 :=
-  let a := colors tables 0
-  let b := colors tables 1
-  let c := colors tables 2
+  let a := colors tables .fire
+  let b := colors tables .spectrum
+  let c := colors tables .silver
   Vector.ofFn fun frame => Vector.ofFn fun i =>
     let mix (get : Color → Fin 64) : Fin 64 :=
       let x : Int := 2*((get a[i]).val - (63:Int))
@@ -92,39 +110,51 @@ private def fades (tables : Tables) : Vector Palette 192 :=
       ⟨(v/256%64).toNat, by omega⟩
     ⟨mix Color.r,mix Color.g,mix Color.b⟩
 
-/-- The split falls for 64 refreshes. The old oscillators continue to
-    run during the fall. New seeds take effect once the split is hidden. -/
-private def drop (t : Nat) : Nat × Nat :=
-  if t < 1049 then (0,t-74)
-  else if t < 2084 then (1,t-1049)
-  else if t < 2600 then (2,t-2084)
-  else (3,t-2600)
+/-- Local clocks for the entry, two palette changes and final drop. -/
+private inductive Passage where
+  | opening (age : Fin 972)
+  | second (age : Fin 1035)
+  | third (age : Fin 516)
+  | exit (age : Fin 65)
 
-private def oscillators (t : Nat) : Phase × Phase :=
-  if t < 1114 then layers 0 (t-11)
-  else if t < 2149 then layers 1 (t-1114)
-  else layers 2 (t-2149)
+private def passage (i : Fin 2588) : Passage :=
+  if h : i.val < 972 then .opening ⟨i.val,h⟩
+  else if h : i.val < 2007 then .second ⟨i.val-972,by omega⟩
+  else if h : i.val < 2523 then .third ⟨i.val-2007,by omega⟩
+  else .exit ⟨i.val-2523,by omega⟩
 
-private def fields (tables : Tables) : Scene 2714 :=
+private def Passage.fade : Passage → Fin 192
+  | .opening i => ⟨min 127 (i.val+3),by omega⟩
+  | .second i => ⟨127+min 32 (i.val-64),by omega⟩
+  | .third i => ⟨159+min 32 (i.val-64),by omega⟩
+  | .exit _ => 191
+
+/-- The old waves keep running while the split falls. A split beyond
+    the bottom of the 400-line display hides the entire field. -/
+private def Passage.top (p : Passage) (pan : Display.Pan) : Fin 401 :=
+  let normal : Fin 401 := if pan == .aligned then 61 else 62
+  let split (age : Nat) : Fin 401 :=
+    if age == 0 || age ≥ 96 then normal
+    else if age < 64 then ⟨min 400 (61 + (age+1)^2/4*43/128),by omega⟩
+    else if age == 64 then 400 else 61
+  match p with
+  | .opening i => if i.val+3 < 127 then 61 else normal
+  | .second i => split i.val
+  | .third i => split i.val
+  | .exit i => split i.val
+
+private def fields (tables : Tables) (costs : Vector Budget 2588) : Scene 2588 :=
   let ramps := fades tables
-  let white : Frame := ⟨320,200,.replicate _ 0,.replicate _ .white⟩
-  Scene.draw fun tick =>
-    let t := tick.val
-    if t < 76 then white
-    else if t ≥ 2665 then .black 320 400
-    else
-      let (stage, age) := drop t
-      let normal := 61+t%2
-      let top := if stage == 0 then (if age < 127 then 61 else normal)
-        else if age == 0 || age ≥ 96 then normal
-        else if age < 64 then 61 + (age+1)^2/4*43/128
-        else if age == 64 then 401 else 61
-      let k := if stage == 0 then min 127 age
-               else 127+32*(stage-1)+min 32 (age-64)
-      let pixels := field tables top (2*(t%2)) (oscillators t)
-      ⟨320,400,pixels,ramps[min 191 k]'(by omega)⟩
+  let scans := schedule costs
+  Scene.draw fun i =>
+    let t := i.val + 77
+    let pan := Display.Pan.alternating t
+    let p := passage i
+    ⟨320,400,field tables scans[i] t (p.top pan) pan,ramps[p.fade]⟩
 
-def scene (tables : Tables) : Scene 4718 :=
-  (fields tables).seq Cube.scene
+def scene (tables : Tables) (costs : Vector Budget 2588) : Scene 4718 :=
+  let white : Scene 77 := .draw fun _ => ⟨320,200,.replicate _ 0,.replicate _ .white⟩
+  let black : Scene 49 := .draw fun _ => .black 320 400
+  ((white.seq (fields tables costs)).seq black).seq Cube.scene
 
 end Second.Plasma

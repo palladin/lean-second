@@ -116,6 +116,18 @@ end Tunnel
 
 namespace Plasma
 abbrev Wave := Vector (Fin 2048) 8192
+
+/-- In units of one four-column store, a refresh covers three to four
+    passes. The second measurement is the rate during active display. -/
+structure Budget where
+  refresh : Nat
+  half : Nat
+  fullRange : 8900 ≤ refresh ∧ refresh < 10000
+  halfRange : 4800 ≤ half ∧ half < 4840
+
+def Budget.ofColumns (full : Fin 1100) (active : Fin 40) : Budget :=
+  ⟨8900+full.val,4800+active.val,by omega,by omega⟩
+
 structure Tables where
   narrow : Wave
   broad : Wave

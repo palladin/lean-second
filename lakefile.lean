@@ -33,7 +33,8 @@ target sourceBytes pkg : Array FilePath := do
 target textInputs pkg : Array FilePath := do
   let names : Array FilePath := #["LSINI4.INC", "LSINI16.INC", "PSINI.INC", "PTAU.INC", "SPLINE.INC"]
   let assets ← names.mapM fun name => inputTextFile (pkg.dir / "assets" / name)
-  let timing ← (#["U2A.txt", "U2E.txt"] : Array FilePath).mapM fun name => inputTextFile (pkg.dir / "timing" / name)
+  let timing ← (#["U2A.txt", "U2E.txt", "PLZPART.txt"] : Array FilePath).mapM fun name =>
+    inputTextFile (pkg.dir / "timing" / name)
   return Job.collectArray (assets ++ timing)
 
 lean_lib AssetCompiler where
@@ -93,3 +94,8 @@ lean_exe second where
 @[test_driver]
 lean_exe tests where
   root := `Tests
+
+-- Optional comparison sink. The player and tests never read a recording.
+lean_exe frames where
+  srcDir := "tools"
+  root := `Frames

@@ -115,11 +115,55 @@ The comparison uses the first picture at 5.102676 seconds as the origin and roun
 
 These results measure agreement with the DOSBox run used for calibration. Other machines can draw at different speeds. The landing differences occur on three refreshes during the page conversion and one at the end of the approach. Unused palette entries can differ even when displayed colors agree.
 
+## Glenz
+
+The [motion model](Second/Glenz/Model.lean) projects the two 24-face solids on the animation clock. The [original main loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/GLENZ/MAIN.C#L400-L637) advances the simulation for each elapsed refresh and draws the resulting pose once. This matters when a draw takes two refreshes. The intermediate pose never acquires palette banks.
+
+The [schedule](Second/Glenz/Schedule.lean) gives each front-facing glass triangle one of 15 banks. The low nibble selects the floor or ruby color. A zero-area face keeps its bank. Turning away releases it immediately in mesh order. The first draw in a new bank uses a different light value from a retained bank, following the [word arithmetic and DAC writes](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/GLENZ/VEC.ASM#L412-L511). Lean checks that the complete schedule fits, assignments are exclusive and every front-facing glass triangle has a bank.
+
+The [original span writer](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/GLENZ/NEW.ASM#L66-L145) compares the previous and current XOR spans before touching video memory. The [Lean renderer](Second/Glenz/Raster.lean) keeps the completed page for the next draw and shows the bytes available as each 50-row band is read. The new palette can already be visible while the old geometry is still on screen.
+
+The timing model was calibrated against the local DOSBox capture. A draw spans another refresh at 1,875 projected edge crossings, or 1,700 when catching up. For partial writes, one band lasts 50,000 relative work units. Setup costs 26,000 for one solid or 36,500 for two. Sorting costs 45 per projected crossing, merging costs 7 per triangle edge in each list and a changed byte costs 6. These estimates use geometry and changed spans. No per-frame corrections are stored.
+
+All 2,155 active refreshes matched the entire six-bit palette. They contain 1,589 draws and 566 completion refreshes. Across the whole chapter, 2,579 of 3,073 complete pictures matched exactly, with **99.972% mean pixel agreement**. Tick 8,160 is excluded because its final 100 rows are missing. A separate check matched all 300 recorded rows.
+
+The other 494 complete pictures differed at 55,008 displayed pixels in total. Every differing index lay on a write where the capture and renderer showed opposite sides of the same update. The largest difference was 658 pixels on rows 160–179 at tick 10,564.
+
+## Plasma and the cube
+
+The [Plasma loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PLZPART/PLZ.C#L62-L121) writes each field in four passes. Each pass latches one set of [oscillator phases](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PLZPART/COPPER.ASM#L145-L181) and keeps it through a vertical interrupt. The [writer](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PLZPART/ASMYT.ASM#L26-L72) makes 21 four-byte stores on each of 140 alternate lines. A new phase can reach part of a line while the rest still shows the previous pass.
+
+The [Lean schedule](Second/Plasma/Schedule.lean) estimates the number of completed stores when each 100-line band is read. Each [timing row](timing/PLZPART.txt) gives the work completed in one refresh and the work that fits in 200 lines of active scanning. Units are the time for one store, including the wave calculation. The writer begins 20 stores into pass three. Rewinding takes five units, and the final band allows 251 units for interrupt service. The [renderer](Second/Effects/Plasma.lean) selects phases at those boundaries and computes the indices from the three original wave tables. Palette changes retain the low bytes of the old fade.
+
+The [calibration tool](tools/calibrate_plasma.py) compares the neighboring oscillator phases with the recorded indices. A changed index bounds the writer's position from one side or the other. When both phases agree, that pixel gives no constraint. The tool selects the nearest compatible rate to 4,834 units per 200 lines and interpolates between ambiguous positions. These timings describe the supplied recording. The same recording is used for comparison, so the result measures calibration on that run. To reproduce the two columns from the archive and wave tables, run
+
+```sh
+python3 -B tools/calibrate_plasma.py ~/Downloads/SRReference.zip | cmp - timing/PLZPART.txt
+```
+
+The [cube](Second/Effects/Cube.lean) begins at tick 24,152. Its [texture sine](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PLZPART/PLZFILL.C#L25-L33) scales to 127 before truncation. An unsigned displacement can carry into the next row of the packed texture address. The [span loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PLZPART/PLZA.ASM#L107-L173) writes each sampled byte into the same register that holds the horizontal texture step. This changes later fractional carries. The Lean model preserves the order of these operations and bounds the visible-face cache to three entries.
+
+All **2,713 complete Plasma pictures** and **2,004 cube pictures** match at every displayed pixel. Tick 21,514 has only 150 of 200 rows, and all 150 match separately. All 2,588 active fields and 2,000 rotating cube pictures also match the raw indices. Across the chapter, 76 white frames and two black transfers have different underlying indices that display identically.
+
+## Repeating the video comparison
+
+From the project root, run the [comparison tool](tools/compare.py) with Python 3, NumPy and the `zstd` command available. The [optional Lean interpreter](tools/Frames.lean) streams the normal show or the selected chapter. Neither the player nor `lake test` needs these comparison dependencies.
+
+```sh
+python3 tools/compare.py ~/Downloads/SRReference.zip --part glenz
+python3 tools/compare.py ~/Downloads/SRReference.zip --part plzpart --split-at 24152
+python3 tools/compare.py ~/Downloads/SRReference.zip
+```
+
+The [chapter table](ROADMAP.md#visual-measurements) uses frame order. The tool also reports the nearest timestamp on the nominal playback clock. With `--part`, `--split-at` starts a second measurement at the specified global tick. The example above separates the fields from the cube. Partial scans advance time and report the displayed differences on captured rows separately.
+
+`Lit` restricts the comparison to pixels with color in either picture. `Error >3` counts pixels differing by more than three DAC levels in any channel. `Indices` and `DAC` count exact raw buffers and complete palettes, respectively. `Updates` counts palette replacements during a scan. `Sizes` counts complete pictures with different native dimensions before integer scaling.
+
 ## Source material
 
 The 96 files in [assets](assets) total 3,318,140 bytes. The local project archive supplied the source data. The retail DOSBox run in `SRReference.zip` supplied timing measurements for the scene changes, illustrated credit pauses and audio clock. Lean computes the frames and music during playback. Neither archive is required at runtime.
 
-The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids and plasma. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
+The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
 
 The [portrait decoder](AssetCompiler/PBM.lean) reads the artist’s `LENS/LENSPIC.BBK` directly. Its 320 × 200 indexed image matches the retail recording, including the pentagram on the forehead. The development file `LENS.EXB` has the same palette and differs at 2,058 pixels. The reveal, refraction and rotating zoom all use the same decoded portrait.
 

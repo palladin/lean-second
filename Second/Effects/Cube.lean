@@ -1,20 +1,29 @@
 import ShowAssets
 import Second.Geometry
 import Second.Scene
+import Second.Display
+import Second.Trig
 
 namespace Second.Cube
 
 open Geometry
 
 private def sine (i : Int) := Embedded.angles[(i%8192).toNat]'(by omega) |>.toInt
-private def wave (n : Int) := (sine (n*16)*127).tdiv 32759
+/-- The texture oscillator has 512 steps and a peak of 127. Its signed
+    samples are quantized independently of the Q15 camera angles. -/
+private def wave := Trig.sineTable 127 0
 
-private def texture : Pixels 256 64 := Vector.ofFn fun i =>
-  let offset := wave (2*(i.val%256))
-  ((wave (4*(i.val/256) + offset)).tdiv 4 + 32).toNat.toUInt8
+private def sample (n : Nat) : Int := wave[(2*n)%1024].whole
+
+private def offsets : Vector Int 256 := Vector.ofFn fun i => sample (2*i.val)
+
+private def ripples : Vector (Fin 64) 512 := Vector.ofFn fun i =>
+  let quarter := BoundedFixed.constant (u := .scalar) (f := 2) 1
+  let value := (wave[2*i.val].scale quarter).trunc
+  (value.add (.constant 32)).toFin 64
 
 private def displacements : Vector UInt8 128 :=
-  Vector.ofFn fun i => ((wave (8*i.val)).tdiv 3).toInt8.toUInt8
+  Vector.ofFn fun i => ((sample (8*i.val)).tdiv 3).toInt8.toUInt8
 
 private def spectrum : Vector Color 192 := Vector.ofFn fun i =>
   let n := i.val%32
@@ -80,7 +89,7 @@ private structure Corner where
   x : Int
   y : Int
 
-private def transform (p : Vector Int 8) (pan : Int) : Vector Corner 8 :=
+private def transform (p : Vector Int 8) (pan : Display.Pan) : Vector Corner 8 :=
   let m := orientation sine p
   vertices.map fun v =>
     let fine (r : Row 15) (i : Fin 8) :=
@@ -90,7 +99,7 @@ private def transform (p : Vector Int 8) (pan : Int) : Vector Corner 8 :=
     let x := fine m.x 0
     let y := fine m.y 1
     let z := fine m.z 2
-    ⟨xyz (x/16) (y/16) (z/16), 320+pan+(256*x).tdiv z,66+(142*y).tdiv z⟩
+    ⟨xyz (x/16) (y/16) (z/16), 320+pan.offset.val+(256*x).tdiv z,66+(142*y).tdiv z⟩
 
 private def minus (a b : Vec .camera) : Vec .camera := ⟨a.x-b.x,a.y-b.y,a.z-b.z⟩
 
@@ -112,7 +121,8 @@ private structure Hit where
 
 private def uv : Vector (Int × Int) 4 := #v[(64,4),(190,4),(190,60),(64,60)]
 
-private def hit (corners : Vector Corner 4) (p q : Fin 4) (y : Int) : Hit :=
+private def hit (corners : Vector Corner 4) (p q : Fin 4) (y : Int)
+    (_ : corners[p].y ≤ y ∧ y < corners[q].y) : Hit :=
   let a := corners[p]
   let b := corners[q]
   let lerp (l r : Int) :=
@@ -124,15 +134,29 @@ private def address (p : Hit) : UInt32 :=
   let v := p.v.toInt32.toUInt32
   (v <<< 16) ||| ((v >>> 8) &&& (0xff00 : UInt32)) ||| ((u >>> 16) &&& (255 : UInt32))
 
-private def lookup (band : UInt8) (phase : Nat) (addr : UInt32) : UInt8 :=
-  let pos := addr.toUInt16.toNat
-  let i := pos + displacements[(phase+pos/256)%128].toNat
-  if h : i < 16384 then band + texture[i] else 0
+/-- The unsigned displacement byte is added to the packed address.
+    Carry out of the column advances the row before sampling the wave. -/
+def texel (phase : Fin 64) (address : UInt16) : Fin 64 :=
+  let row := phase.val + address.toNat/256
+  let shifted := address + displacements[row%128].toUInt16
+  let u := shifted.toUInt8.toFin
+  let v := shifted.toNat/256
+  let angle := 4*(v : Int) + offsets[u]
+  ripples[(angle%512).toNat]'(by omega)
+
+private def lookup (band : Fin 3) (phase : Fin 64) (addr : UInt32) : UInt8 :=
+  UInt8.ofNatLT (64*band.val + (texel phase addr.toUInt16).val) (by unfold UInt8.size; omega)
+
+/-- The U step doubles as the output register. Each sample overwrites
+    one byte *after* the addition. This affects later fractional carries. -/
+def latch (step : UInt32) (high : Bool) (index : UInt8) : UInt32 :=
+  if high then (step &&& (0xffff00ff : UInt32)) ||| (index.toUInt32 <<< 8)
+  else (step &&& (0xffffff00 : UInt32)) ||| index.toUInt32
 
 /-- Cover the partial groups at either end, then step from right to left
     one four-pixel group at a time. Carry from U steps the column. Carry
     from V steps the row without touching the column. -/
-private def span (buf : Page) (y : Fin 134) (lo hi : Hit) (band : UInt8) (phase : Nat) :
+private def span (buf : Page) (y : Fin 134) (lo hi : Hit) (band : Fin 3) (phase : Fin 64) :
     Page := Id.run do
   let left := lo.x.toNat
   let right := hi.x.toNat
@@ -155,7 +179,7 @@ private def span (buf : Page) (y : Fin 134) (lo hi : Hit) (band : UInt8) (phase 
     let delta (u v : Int) := ((u-v).tdiv steps).toInt32.toUInt32
     let dx := delta lo.u hi.u
     let dy := delta lo.v hi.v
-    let word := (dx <<< 16) ||| (dx >>> 16)
+    let mut word := (dx <<< 16) ||| (dx >>> 16)
     let col := word &&& (255 : UInt32)
     let row := ((dy >>> 16)-(col >>> 7)) &&& (255 : UInt32)
     let stride := (dy <<< 16) ||| (row <<< 8) ||| col
@@ -167,6 +191,7 @@ private def span (buf : Page) (y : Fin 134) (lo hi : Hit) (band : UInt8) (phase 
         have : k < 4 := hk.upper
         out := out.set (640*y.val+x+k) shade (by omega)
       let next := accum + word
+      word := latch word ((steps-j)%2 == 0) shade
       let walk := pos + stride
       let dst := walk + (decide (next < accum)).toUInt32
       pos := if walk < pos || dst < walk then (dst &&& (0xffff00ff : UInt32)) ||| ((dst+256) &&& (0xff00 : UInt32))
@@ -175,26 +200,55 @@ private def span (buf : Page) (y : Fin 134) (lo hi : Hit) (band : UInt8) (phase 
     return out
   return buf
 
-private def raster (page : Page) (p : Vector Corner 4) (band : Fin 3) (phase : Nat) :
+/-- A row between the extrema must cross a rising edge in either
+    traversal. A horizontal edge can never supply the denominator. -/
+private def side (p : Vector Corner 4) (a b c d : Fin 4) (y : Int)
+    (covers : min (min p[a].y p[b].y) (min p[c].y p[d].y) ≤ y ∧
+              y < max (max p[a].y p[b].y) (max p[c].y p[d].y)) : Hit :=
+  if h : p[a].y ≤ y ∧ y < p[b].y then hit p a b y h
+  else if h : p[b].y ≤ y ∧ y < p[c].y then hit p b c y h
+  else if h : p[c].y ≤ y ∧ y < p[d].y then hit p c d y h
+  else hit p d a y (by omega)
+
+private def raster (page : Page) (p : Vector Corner 4) (band : Fin 3) (phase : Fin 64) :
     Page := Id.run do
-  let start := p.toArray.foldl (fun low c => min low c.y.toNat) 134
-  let stop := p.toArray.foldl (fun high c => max high c.y.toNat) 0
+  let row (i : Fin 4) := p[i].y
+  let top := min (min (row 0) (row 1)) (min (row 2) (row 3))
+  let bottom := max (max (row 0) (row 1)) (max (row 2) (row 3))
   let mut out := page
-  for hy : y in [start:min 134 stop] do
-    have : y < min 134 stop := hy.upper
-    let mut left := none
-    let mut right := none
-    for i in List.finRange 4 do
-      let j := i+1
-      if p[i].y ≤ y && y < p[j].y then right := some (hit p i j y)
-      if p[j].y ≤ y && y < p[i].y then left := some (hit p j i y)
-    if let (some a,some b) := (left,right) then
-      out := span out ⟨y,by omega⟩ a b (64*band.val).toUInt8 phase
+  for hy : y in [top.toNat:min 134 bottom.toNat] do
+    have : top.toNat ≤ y := hy.lower
+    have : y < min 134 bottom.toNat := hy.upper
+    let left := side p 0 3 2 1 y (by unfold top bottom row at *; omega)
+    let right := side p 3 0 1 2 y (by unfold top bottom row at *; omega)
+    out := span out ⟨y,by omega⟩ left right band phase
   return out
 
+private structure Visible where
+  corners : Vector Corner 4
+  band : Fin 3
+  shade : Int
+
+private def visible (t : Fin 2000) : Array Visible := Id.run do
+  let pose := camera t.succ
+  let light := lighting pose
+  let vs := transform pose (.alternating t.succ.val)
+  let mut result := #[]
+  for face in faces.toArray do
+    let p := face.ids.map (vs.get ·)
+    let a := p[0].point
+    let n := cross (minus p[1].point a) (minus p[2].point a)
+    if dot a n ≥ 0 then
+      result := result.push ⟨p,face.band,(dot light n).tdiv 250000 + 32⟩
+  return result
+
+/-- Cache entries follow visible rank, independently of color band.
+    Check the bound after the original word rounding and culling. -/
+private theorem rankBound : ∀ t : Fin 2000, (visible t).size ≤ 3 := by native_decide
+
 structure State where
-  private levels : Vector Int 6 := .replicate _ 0
-  private colors : Palette := .replicate _ .black
+  private levels : Vector Int 3 := .replicate _ 0
+  private last : Frame := .black 320 400
 
 private def illuminate (palette : Palette) (band : Fin 3) (level : Int) : Palette := Id.run do
   let mut out := palette
@@ -205,36 +259,30 @@ private def illuminate (palette : Palette) (band : Fin 3) (level : Int) : Palett
     out := out.set k color (by omega)
   return out
 
-private def spin (t : Fin 2001) (state : State) :
-    Frame × State := Id.run do
-  let pan := 2*(t.val%2)
-  let pose := camera t
-  let light := lighting pose
-  let vs := transform pose pan
+private def spin (t : Fin 2000) (state : State) : Frame × State := Id.run do
+  let pan := Display.Pan.alternating t.succ.val
+  let phase := Fin.ofNat 64 (t.succ.val+1)
+  let draw := visible t
   let mut page : Page := .replicate _ 0
-  let mut next := state
-  let mut rank := 0
-  for face in faces.toArray do
-    let p := face.ids.map (vs.get ·)
-    let a := p[0].point
-    let n := cross (minus p[1].point a) (minus p[2].point a)
-    if dot a n < 0 then continue
-    let shade := (dot light n).tdiv 250000 + 32
-    -- The palette cache follows the order of the visible faces.
-    if ok : rank < 6 then
-      if next.levels[rank] != shade then
-        next := ⟨next.levels.set rank shade ok,illuminate next.colors face.band shade⟩
-    rank := rank+1
-    page := raster page p face.band ((t.val+1)%64)
-  -- Each source row occupies three display scanlines. Keeping all 400
-  -- rows preserves the alternating two-pixel pan at the native aspect.
+  let mut levels := state.levels
+  let mut colors := state.last.palette
+  for h : i in [:draw.size] do
+    let rank : Fin 3 := ⟨i,Nat.lt_of_lt_of_le h.upper (rankBound t)⟩
+    let face := draw[i]
+    if levels[rank] != face.shade then
+      levels := levels.set rank.val face.shade
+      colors := illuminate colors face.band face.shade
+    page := raster page face.corners face.band phase
+  -- A tripled source row is clipped at scanline 400.
   let pixels : Pixels 320 400 := Vector.ofFn fun i =>
-    page[640*(i.val/960) + 160+pan+i.val%320]
-  return (⟨320,400,pixels,next.colors⟩,next)
+    page[640*(i.val/960) + 160 + pan.offset.val + i.val%320]
+  let frame : Frame := ⟨320,400,pixels,colors⟩
+  return (frame,⟨levels,frame⟩)
 
 def scene : Scene 2004 :=
   Scene.stateful ({} : State) fun t state =>
-    if h : 0 < t.val ∧ t.val < 2001 then spin ⟨t.val,h.2⟩ state
+    if h : 0 < t.val ∧ t.val ≤ 2000 then spin ⟨t.val-1,by omega⟩ state
+    else if t.val == 2001 then (state.last,state)
     else (.black 320 400,state)
 
 end Second.Cube

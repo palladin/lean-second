@@ -2,6 +2,17 @@ import Second.Video
 
 namespace Second.Display
 
+/-- The two horizontal phases of a four-plane display. -/
+inductive Pan where
+  | aligned | shifted
+  deriving BEq
+
+def Pan.alternating (tick : Nat) : Pan := if tick % 2 == 0 then .aligned else .shifted
+
+def Pan.offset : Pan → Fin 3
+  | .aligned => 0
+  | .shifted => 2
+
 inductive Phase where
   | drawing | ready | displayed
 

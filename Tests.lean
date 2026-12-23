@@ -555,6 +555,14 @@ private def introMusic : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Timing.costs 2 "26"
 #guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.budgets 2 "9235 4834"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.budgets 1 "9235 bad"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.budgets 1 "8899 4834"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.budgets 1 "9235 4840"
+#guard_msgs (drop info) in
 #check_failure (⟨1,2,(0 : UInt16)⟩ : Flight.Projected)
 
 private def pageTiming : IO Unit := do
@@ -584,6 +592,116 @@ private def pageTiming : IO Unit := do
           (showCity 3896).palette[255] == Color.gray 4 &&
           (showCity 3911).palette.toArray.all (· == Color.white))
     "VGA stride and sixteen DAC writes starting at index 255"
+
+open Glenz in
+private def glassBanks : IO Unit := do
+  expect ((Bank.mk 0).index 0 == 16 && (Bank.mk 14).index 15 == 255)
+    "glass cannot address the floor bank"
+  let some full := allocate? unlit (fun i => i.val < 15)
+    | throw (IO.userError "the fifteenth bank must be usable")
+  expect (full[14] == .fresh ⟨14⟩ && (allocate? full (fun i => i.val < 16)).isNone)
+    "the sixteenth simultaneous face exhausts the glass palette"
+  let some recycled := allocate? full (fun i => 0 < i.val && i.val ≤ 15)
+    | throw (IO.userError "a culled face must free its bank")
+  expect (recycled[0] == .back && recycled[1] == .held ⟨1⟩ && recycled[15] == .fresh ⟨0⟩)
+    "retained faces and the first released bank"
+  expect ((allocate? recycled (fun i => i.val < 15)).isNone)
+    "face zero cannot borrow the bank that face fifteen will release"
+  let mut prior := unlit
+  let mut peak := 0
+  let mut draws := 0
+  for r in schedule.toArray do
+    match r with
+    | .finish => pure ()
+    | .draw shape layout =>
+      draws := draws+1
+      for i in List.finRange 24 do
+        expect (match prior[i],layout[i] with
+          | _, .back => !shape.needsBank i
+          | .back, .fresh _ => shape.needsBank i
+          | .held a, .held b | .fresh a, .held b => a == b && shape.needsBank i
+          | _, _ => false) "glass lease lifetime"
+        prior := prior.set i.val layout[i]
+        expect (exclusive prior) "exclusive ownership during face traversal"
+        peak := max peak (prior.toArray.countP (· != .back))
+  expect (draws == 1589 && peak == 13) s!"Glenz used {draws} draws and peaked at {peak} banks"
+
+open Glenz in
+private def glassRaster : IO Unit := do
+  let t : Triangle := ⟨⟨1,1⟩,⟨8,1⟩,⟨1,4⟩⟩
+  let back : Triangle := ⟨t.b,t.a,t.c⟩
+  let flat : Triangle := ⟨t.a,t.a,t.c⟩
+  let front := (Pose.glass (.replicate _ flat)).needsBank
+  expect (t.area == 21 && back.area == -21 && flat.area == 0 && front 0)
+    "glass winding includes zero-area faces"
+  let wrap : Triangle := ⟨⟨-32768,0⟩,⟨32767,0⟩,⟨0,2⟩⟩
+  expect (wrap.area == -2 && brightness 1024 false == 8 && brightness 1024 true == 6 &&
+          brightness 65536 true == 0 && brightness 4194304 false == 0)
+    "signed projected words and double-word shifts into the light register"
+  let first := Edges.triangle {} t 16
+  let twice := first.triangle back 16
+  expect (first.toggles.atXY 8 1 == 16 && first.toggles.atXY 5 2 == 16 &&
+          first.toggles.atXY 1 4 == 0 && twice.toggles == blank &&
+          twice.crossings.atXY 5 2 == 2) "Q16 half-open XOR edges"
+  expect (platformRow (⟨3,by decide⟩ : Fin 6) == 49) "checkerboard stride truncates before scaling"
+  let s := visuals.glenz
+  let transfer := s.frameAt 510
+  expect (transfer.height == 400 && transfer.pixels.toArray.countP (· != 0) == 5120 &&
+          (s.frameAt 513).height == 200) "64 KiB wrap during the video mode change"
+  let hit := s.frameAt 1661
+  expect (hit.palette[1] == ⟨2,1,2⟩ && hit.palette[16] == Color.gray 30 &&
+          hit.palette[32] == ⟨7,9,19⟩ && hit.pixels.toArray.countP (· != 0) == 22099)
+    "glass and checkerboard fade at global tick 9309"
+  let (a,state) := s.step 1753 (s.stateAt 1753)
+  let (b,state) := s.step 1754 state
+  let (c,_) := s.step 1755 state
+  expect (a.pixels.toArray == b.pixels.toArray && a.palette != b.palette &&
+          b.pixels.toArray != c.pixels.toArray && b.palette == c.palette)
+    "a long draw updates the DAC before its page becomes visible"
+
+private def plasmaScanout : IO Unit := do
+  let scans := Plasma.schedule Embedded.plasmaCosts
+  let ready := Vector.ofFn fun band => (scans[0].exposure band .lEven).ready.val
+  expect (ready == #v[0,1732,2940,2940] && (scans[1].exposure 0 .kOdd).stale &&
+          !(scans[1].exposure 0 .lEven).stale)
+    "four band deadlines and a pass still using the previous phase"
+  let band := scans[0].exposure 1 .lEven
+  expect (band.rowStores 162 == 21 && band.rowStores 164 == 10 && band.rowStores 166 == 0)
+    "full, partial and untouched rows at one write position"
+  let frame := visuals.plasma.frameAt
+  let strip (f : Frame) (x y : Nat) :=
+    let start := y*f.width + x
+    f.pixels.toArray.extract start (start+8)
+  let entry := frame 77
+  expect ((frame 76).height == 200 && entry.height == 400 &&
+          strip entry 0 61 == #[137,133,136,135,136,135,136,137] &&
+          strip entry 0 62 == #[133,137,135,137,135,137,136,137] &&
+          strip (frame 78) 0 61 == #[138,134,138,134,138,135,138,135])
+    "plasma pass order, alternating lines and two-pixel pan"
+  expect ((frame 1111).pixels.toArray.countP (· != 0) == 6*320 &&
+          (frame 1112).pixels.toArray.all (· == 0) &&
+          (frame 1114).palette.toArray.all (· == Color.black) &&
+          (frame 1115).palette[128] == ⟨0,0,2⟩ && (frame 2150).palette[154] == ⟨1,1,0⟩)
+    "falling display split and retained low bytes at both palette changes"
+  expect (strip (frame 2112) 16 266 == #[179,127,179,127,178,127,178,127])
+    "plasma writer during the second drop at global tick 23550"
+
+private def cubeTexture : IO Unit := do
+  expect (Cube.texel 1 255 == 37 && Cube.texel 28 65534 == 50)
+    "texture displacement carries into the next row and wraps at 64 KiB"
+  let step := Cube.latch 0x12345678 true 0xab
+  expect (step == 0x1234ab78 && Cube.latch step false 0xcd == 0x1234abcd)
+    "alternating output bytes share the U step register"
+  let frame := visuals.plasma.frameAt
+  expect ((frame 2713).palette.toArray.all (· == Color.black) &&
+          (frame 2714).pixels.toArray.all (· == 0) &&
+          (frame 2715).pixels.toArray.countP (· != 0) == 698)
+    "black transfer at global tick 24152 and first cube projection"
+  let spin := frame 3416
+  let i := 163*320+102
+  expect (spin.pixels.toArray.extract i (i+4) == #[59,59,63,63] &&
+          spin.palette[32] == ⟨0,0,53⟩)
+    "texture phase, step carry and face illumination during the spin"
 
 private def scanConversion : IO Unit := do
   let base : Fixed .world 0 := .literal 32768
@@ -756,6 +874,10 @@ def main : IO Unit := do
   introMusic
   reprise
   pageTiming
+  glassBanks
+  glassRaster
+  plasmaScanout
+  cubeTexture
   scanConversion
   prologue
   lineup
