@@ -10,6 +10,7 @@ structure Scene (ticks : Nat) where
   State : Fin (ticks+1) → Type
   stateAt : (t : Fin (ticks+1)) → State t
   step : (t : Fin ticks) → State t.castSucc → Frame × State t.succ
+  step_state : ∀ t, (step t (stateAt t.castSucc)).2 = stateAt t.succ
 
 /-- A picture acquires its clock from a real scene step. Only the scene
     can seal a picture with its tick. -/
@@ -29,29 +30,75 @@ def start (s : Scene n) : s.State 0 := s.stateAt 0
 def frameAt (s : Scene n) (t : Fin n) : Frame :=
   (s.step t (s.stateAt t.castSucc)).1
 
+/-- Only states reached at the requested boundary can enter playback.
+    The equality is erased, so streaming keeps just the current state. -/
+def Cursor (s : Scene n) (t : Fin (n+1)) := {state : s.State t // state = s.stateAt t}
+
+def seek (s : Scene n) (t : Fin (n+1)) : s.Cursor t := ⟨s.stateAt t, rfl⟩
+
+def Cursor.render {s : Scene n} (t : Fin n) (cursor : s.Cursor t.castSucc) :
+    TimedFrame t.val × s.Cursor t.succ :=
+  let result := s.sample t cursor.val
+  (result.1, ⟨result.2, by
+    change (s.step t cursor.val).2 = _
+    rw [cursor.property, s.step_state]⟩)
+
+theorem Cursor.eq_seek {s : Scene n} {t : Fin (n+1)} (cursor : s.Cursor t) :
+    cursor = s.seek t :=
+  Subtype.ext cursor.property
+
+/-- Every streamed picture agrees with direct access, as does the cursor
+    at the next boundary, including the boundary after the last picture. -/
+theorem Cursor.render_eq_seek {s : Scene n} (t : Fin n) (cursor : s.Cursor t.castSucc) :
+    cursor.render t = (⟨s.frameAt t⟩, s.seek t.succ) :=
+  Prod.ext (congrArg (fun state => (s.sample t state).1) cursor.property)
+    (cursor.render t).2.eq_seek
+
 /-- Stateless drawings can seek directly to any picture. -/
 def draw (render : Fin n → Frame) : Scene n :=
-  ⟨fun _ => Unit, fun _ => (), fun t _ => (render t, ())⟩
+  ⟨fun _ => Unit, fun _ => (), fun t _ => (render t, ()), fun _ => rfl⟩
 
 /-- A still owns exactly the requested number of refreshes. -/
 def hold (ticks : Nat) (frame : Frame) : Scene ticks :=
   draw fun _ => frame
+
+private def replay {State : Fin (n+1) → Type}
+    (step : (t : Fin n) → State t.castSucc → Frame × State t.succ)
+    (target : Fin (n+1)) (i : Nat) (h : i ≤ target.val) (state : State ⟨i, by omega⟩) :
+    State target :=
+  if more : i < target.val then
+    replay step target (i+1) more (step ⟨i, by omega⟩ state).2
+  else
+    have eq : (⟨i, by omega⟩ : Fin (n+1)) = target := Fin.ext (Nat.le_antisymm h (Nat.le_of_not_gt more))
+    eq ▸ state
+termination_by target.val - i
+
+-- Replaying one more tick agrees with stepping once from the shorter
+-- replay. Keep the executable loop tail recursive for long scenes.
+private theorem replay_succ {State : Fin (n+1) → Type}
+    (step : (t : Fin n) → State t.castSucc → Frame × State t.succ)
+    (t : Fin n) (i : Nat) (h : i ≤ t.val) (state : State ⟨i, by omega⟩) :
+    (step t (replay step t.castSucc i h state)).2 =
+      replay step t.succ i (Nat.le_succ_of_le h) state := by
+  conv => lhs; rw [replay]
+  conv => rhs; rw [replay]
+  simp only [Fin.val_castSucc, Fin.val_succ, dite_eq_left (Nat.lt_succ_of_le h)]
+  split
+  · exact replay_succ step t (i+1) (by omega) _
+  · have eq : i = t.val := by omega
+    subst i
+    rw [replay]
+    simp
+termination_by t.val - i
 
 /-- Replay only as far as the requested boundary. The accumulator
     changes type at every step, just as it does in streaming playback. -/
 def indexed (State : Fin (n+1) → Type) (initial : State 0)
     (step : (t : Fin n) → State t.castSucc → Frame × State t.succ) : Scene n where
   State := State
-  stateAt target :=
-    let rec loop (i : Nat) (h : i ≤ target.val) (state : State ⟨i, by omega⟩) : State target :=
-      if more : i < target.val then
-        loop (i+1) more (step ⟨i, by omega⟩ state).2
-      else
-        have eq : (⟨i, by omega⟩ : Fin (n+1)) = target := Fin.ext (Nat.le_antisymm h (Nat.le_of_not_gt more))
-        eq ▸ state
-    termination_by target.val - i
-    loop 0 (Nat.zero_le _) initial
+  stateAt target := replay step target 0 (Nat.zero_le _) initial
   step := step
+  step_state t := replay_succ step t 0 (Nat.zero_le _) initial
 
 /-- Most effects keep a fixed representation. Only the scene can
     attach its next boundary to the updated data. -/
@@ -65,9 +112,26 @@ def stateful (initial : σ) (step : Fin n → σ → Frame × σ) : Scene n :=
     (frame,⟨next⟩)
 
 def map (s : Scene n) (f : Fin n → Frame → Frame) : Scene n :=
-  { s with step := fun t state =>
+  { s with
+    step := fun t state =>
       let (frame, next) := s.step t state
-      (f t frame, next) }
+      (f t frame, next)
+    step_state := s.step_state }
+
+private def transport (s : Scene n) {i j : Fin (n+1)} (h : i = j) (state : s.State i) : s.State j :=
+  h ▸ state
+
+private theorem transport_state (s : Scene n) {i j : Fin (n+1)} (h : i = j) :
+    s.transport h (s.stateAt i) = s.stateAt j := by
+  cases h
+  rfl
+
+private theorem repeat_step (s : Scene n) {i j : Fin n} (same : i = j) :
+    let (frame,next) := s.step i (s.stateAt i.castSucc)
+    (frame, cast (congrArg (fun k : Fin n => s.State k.succ) same) next) =
+      s.step j (s.stateAt j.castSucc) := by
+  cases same
+  rfl
 
 /-- Hold each drawing for a positive number of refreshes. The last
     drawing may stay up for longer. Cache exactly one picture together
@@ -96,7 +160,14 @@ def cadence (s : Scene n) (every : Nat) (tail : Nat := 0)
           change i.val + 1 = j.val
           simp only [i,j,index] at ne ⊢
           omega
-        (frame, s.step j (cast (congrArg s.State advance) next)) }
+        (frame, s.step j (s.transport advance next))
+    step_state := by
+      intro t
+      dsimp only [Fin.val_castSucc, Fin.val_succ]
+      split
+      · rename_i same
+        exact repeat_step s same
+      · rw [s.step_state, transport_state] }
 
 def fadeOut (s : Scene n) (duration : Duration .video) (to : Color := .black) : Scene n :=
   s.map fun t frame =>
@@ -108,6 +179,7 @@ def take (s : Scene n) (k : Nat) (fits : k ≤ n := by decide) : Scene k where
   State t := s.State ⟨t.val, by omega⟩
   stateAt t := s.stateAt ⟨t.val, by omega⟩
   step t := s.step (t.castLE fits)
+  step_state t := s.step_state (t.castLE fits)
 
 /-- A cut owns just the active state. At the shared boundary the
     second scene takes over at local zero, even for an empty first scene. -/
@@ -128,14 +200,23 @@ def seq (a : Scene n) (b : Scene m) : Scene (n+m) where
       else
         have atCut : (0 : Fin (m+1)) = ⟨t.val+1-n, by have : t.val < n := h; omega⟩ :=
           Fin.ext (Nat.sub_eq_zero_of_le (show t.val+1 ≤ n from h)).symm
-        (frame,.right (Nat.le_of_not_gt more) (atCut ▸ b.start))
+        (frame,.right (Nat.le_of_not_gt more) (b.transport atCut b.start))
     | .right h data =>
       have past : n ≤ t.val := h
       let localTick : Fin m := ⟨t.val-n,by omega⟩
       let (frame,next) := b.step localTick data
       have advance : localTick.succ = (⟨t.val+1-n,by omega⟩ : Fin (m+1)) :=
         Fin.ext (Nat.succ_sub past).symm
-      (frame,.right (Nat.le_succ_of_le past) (advance ▸ next))
+      (frame,.right (Nat.le_succ_of_le past) (b.transport advance next))
+  step_state t := by
+    by_cases h : t.val < n
+    · by_cases more : t.val + 1 < n
+      · simp only [Fin.val_castSucc, Fin.val_succ, h, more, ↓reduceDIte]
+        exact congrArg (Active.left more) (a.step_state ⟨t.val, h⟩)
+      · simp only [Fin.val_castSucc, Fin.val_succ, h, more, ↓reduceDIte, start, transport_state]
+    · have past : ¬ t.val + 1 < n := by omega
+      simp only [Fin.val_castSucc, Fin.val_succ, h, past, ↓reduceDIte]
+      erw [b.step_state ⟨t.val-n,by omega⟩, transport_state]
 
 /-- Assemble a sequence of unequal lengths. Each part receives its own
     local clock and only the active part owns playback state. -/

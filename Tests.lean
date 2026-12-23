@@ -434,6 +434,15 @@ example (s : Audio.Score 33657 (68986+1)) :
 #check_failure Terrain.scene.step 1 Terrain.scene.start
 #guard_msgs (drop info) in
 #check_failure (Balls.simulation Embedded.ballScan).step 4 ((Balls.simulation Embedded.ballScan).stateAt 3)
+#guard_msgs (drop info) in
+#check_failure (fun (s : Scene 2) => (s.seek 0).render (1 : Fin 2))
+#guard_msgs (drop info) in
+#check_failure (fun (s : Scene 2) (state : s.State 0) => (state : s.Cursor 0))
+
+example (s : Scene n) (t : Fin n) (cursor : s.Cursor t.castSucc) :
+    (cursor.render t).1.image = s.frameAt t ∧ (cursor.render t).2 = s.seek t.succ := by
+  rw [Scene.Cursor.render_eq_seek]
+  exact ⟨rfl, rfl⟩
 
 -- Only completed pages can be presented, and only latched pages can be read.
 #guard_msgs (drop info) in
