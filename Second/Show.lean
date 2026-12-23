@@ -28,13 +28,14 @@ structure Visuals where
   panic : Scene 440
   portrait : Zoom.Portrait
   plasma : Scene 4718
+  balls : Scene 2580
   ice : Scene 785
   city : Scene 3912
   logo : Logo.Picture
 
 namespace Visuals
 
-private def shortBalls := Balls.scene.map fun t frame =>
+private def shortBalls (s : Visuals) := s.balls.map fun t frame =>
   if t.val < 32 then frame.tint (.blend .white (128 - 4*t.val)) else frame
 
 def timeline (s : Visuals) :=
@@ -49,7 +50,7 @@ def timeline (s : Visuals) :=
     |>.seq (.part "mntscrl" Scroll.forest)
     |>.seq (.part "lnszoom" (Lens.scene s.portrait))
     |>.seq (.part "plzpart" s.plasma)
-    |>.seq (.part "minvball" Balls.complete)
+    |>.seq (.part "minvball" (s.balls.take 2572))
     |>.seq (.part "rayscrl" Scroll.water)
     |>.seq (.part "sinfld" Terrain.scene)
     |>.seq (.part "jplogo" s.ice)
@@ -65,7 +66,7 @@ def short (s : Visuals) :=
   Timeline.part "beglogo" (opening.fadeOut 48)
     |>.seq (.part "tunneli" s.tunnel)
     |>.seq (.part "lnszoom" (Zoom.scene s.portrait))
-    |>.seq (.part "minvball" shortBalls)
+    |>.seq (.part "minvball" s.shortBalls)
     |>.seq (.part "endlogo" (closing.fadeOut 64))
 
 end Visuals

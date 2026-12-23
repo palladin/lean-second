@@ -13,11 +13,12 @@ def visuals : Visuals where
   impact := Pam.scene Embedded.explosion ⟨320,200,Embedded.pad,Embedded.lights⟩
   title := Embedded.title
   glenz := Glenz.scene Embedded.title Embedded.platform
-  tunnel := Tunnel.scene Embedded.tunnel
+  tunnel := Tunnel.scene Embedded.tunnel Embedded.tunnelScan
   techno := Techno.scene Embedded.rings Embedded.troll Soundtrack.barPeriod
   panic := PanicEnd.scene Embedded.troll
   portrait := Embedded.portrait
   plasma := Plasma.scene Embedded.plasma Embedded.plasmaCosts
+  balls := Balls.scene Embedded.ballScan
   ice := Ice.scene Embedded.ice
   city := City.scene Embedded.ice
   logo := Embedded.logo

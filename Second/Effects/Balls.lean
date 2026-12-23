@@ -1,7 +1,13 @@
 import Second.Trig
 import Second.Scene
+import Second.Scanout
+import Second.Display
 
 namespace Second.Balls
+
+open Scanout
+
+abbrev stores := 512 * 8
 
 abbrev Coordinate := BoundedFixed .world 4 (-16384) 16383
 abbrev Height := BoundedFixed .world 4 (-32768) 32767
@@ -11,16 +17,22 @@ abbrev Gravity := BoundedFixed .velocity 4 0 3
 abbrev Speed (steps : Nat) :=
   BoundedFixed .velocity 4 (-300 - 3 * steps) (300 + 3 * steps)
 
-structure Particle (steps : Nat) where
+structure Motion (steps : Nat) where
   x : Coordinate := .ofScaled 0
   y : Height := .ofScaled (-19440)
   z : Coordinate := .ofScaled 0
   vy : Speed steps := .ofScaled 0
 
+/-- The erase addresses belong to the slot, even across a new launch.
+    Address zero is a real write in the first frame. -/
+structure Particle (steps : Nat) extends Motion steps where
+  shadow : Address := 0
+  body : Address := 0
+
 abbrev Cloud (steps : Nat) := Vector (Particle steps) 512
 
 -- A launch is independent of the simulation step at which it is used.
-private abbrev Launch := Particle 0
+private abbrev Launch := Motion 0
 
 private def nextSeed (seed : UInt32) := seed * 214013 + 2531011
 
@@ -73,16 +85,17 @@ private def launches : Vector (Fin 512 × Launch) 2359 :=
   let (slots, seed) := emissionOrder.run 1
   let spray : Vector Launch 660 := (Vector.ofFnM fun _ => scatter).run' (Nat.repeat nextSeed 1000 seed)
   let path := Vector.ofFn sweep ++ Vector.ofFn ring ++ Vector.ofFn vortex ++ spray
-  path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (88+i)), p)
+  -- The retail loop enters the shuffled array at position 189.
+  path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (189+i)), p)
 
 private def inject (cloud : Cloud n) : Cloud n :=
   if h : n < 2359 then
     let (slot, p) := launches[n]
-    let fresh : Particle n := { p with vy := p.vy.widen _ _ (by omega) (by omega) }
-    cloud.set slot.val fresh
+    let fresh : Motion n := { p with vy := p.vy.widen _ _ (by omega) (by omega) }
+    cloud.set slot.val { cloud[slot] with toMotion := fresh }
   else cloud
 
-private def bounce (p : Particle n) (gravity : Gravity) : Particle (n+1) :=
+private def bounce (p : Motion n) (gravity : Gravity) : Motion (n+1) :=
   let vy : Speed (n+1) := (p.vy.add gravity).widen _ _ (by omega) (by omega)
   let y := (p.y.add vy.displacement).wrap16
   if y < .ofScaled 8105 then { p with y, vy }
@@ -112,11 +125,20 @@ private def screen (center : Int) (axis : BoundedFixed .world 10 lo hi) (depth :
   let offset := focal.scale (axis.ratio depth 24)
   center + offset.trunc.whole
 
-private abbrev Page := Pixels 320 200
+/-- The drawing routine also reads the word under a clipped sprite.
+    Beyond the visible floor the capture is consistent with 0xBB fill. -/
+private def background (pos : Nat) : Fin 188 :=
+  let y := pos / 320
+  if y < 100 then 0 else if h : y < 200 then ⟨64 + y - 100,by omega⟩ else 187
 
-private def floor : Page := Vector.ofFn fun i =>
-  let y := i.val / 320
-  if y < 100 then 0 else (64 + y - 100).toUInt8
+private def floor : Page := Vector.ofFn fun i => (background i.val).val.toUInt8
+
+/-- On a rejected projection the last two bytes read by the body
+    restore become the next shadow address, in little-endian order. -/
+def clippedShadow (body : Address) : Address :=
+  let lo := background (body.val + 640)
+  let hi := background (body.val + 641)
+  ⟨lo.val + 256*hi.val,by omega⟩
 
 private def palette : Palette := Vector.ofFn fun i =>
   let k := i.val
@@ -128,9 +150,11 @@ private def palette : Palette := Vector.ofFn fun i =>
     | 2 => ⟨8, shade 40, shade 45⟩
     | 3 => ⟨16, shade 55, shade 60⟩
     | _ => .black
-  else
+  else if k < 164 then
     let c := 64 - 256 / (k - 64 + 4)
     .gray (Fin.ofNat 64 (c*c / 256))
+  else if k == 255 then ⟨31,0,15⟩
+  else Display.mode13[i]
 
 private def lighting (tick : Nat) : Palette :=
   let frame := tick - 130
@@ -142,27 +166,63 @@ private def lighting (tick : Nat) : Palette :=
     palette.map fun c => ⟨lift c.r 3, lift c.g 3, lift c.b 4⟩
   else .replicate 256 (.gray (Fin.ofNat 64 (63 - 2*(frame-2400))))
 
-private def ball (page : Page) (x y : Int) (depth : Depth) : Page :=
+/-- Eight store positions per slot. The two shadow stores precede
+    three rows of background restoration and three rows of new pixels. -/
+private def store (slot : Fin 512) (part : Fin 8) : Fin stores :=
+  ⟨8*slot.val + part.val,by unfold stores; omega⟩
+
+private def restore (w : Writer stores σ) (k : Fin stores) (base width : Nat) :
+    StateM σ Unit := do
+  for i in [:width] do
+    let pos := base+i
+    if h : pos < 320*200 then modify (w.put k ⟨pos,h⟩ floor[pos])
+
+private def eraseBody (w : Writer stores σ) (slot : Fin 512) (base : Address) :
+    StateM σ Unit := do
+  for h : row in [:3] do
+    have : row < 3 := h.upper
+    restore w (store slot ⟨2+row,by omega⟩) (base.val+320*row) 4
+
+private def ball (w : Writer stores σ) (slot : Fin 512) (base : Address) (depth : Depth) :
+    StateM σ Unit := do
   let shade := (((depth.down 0).whole / 64 - 31)*3).tdiv 4 + 8
   let rim := (2 + 4 * (15 - min 15 shade.toNat)).toUInt8
-  let row (p : Page) (u v : Int) (c : UInt8) :=
-    Pixels.plot (Pixels.plot p u v c) (u+1) v c
-  let a := row page (x+1) y rim
-  let b := Pixels.plot (row (Pixels.plot a x (y+1) rim) (x+1) (y+1) (rim+1)) (x+3) (y+1) rim
-  row b (x+1) (y+2) rim
+  let pair (part : Fin 8) (offset : Nat) (a b : UInt8) : StateM σ Unit := do
+    let k := store slot part
+    w.write k (base.val+offset) a
+    w.write k (base.val+offset+1) b
+  pair 5 1 rim rim
+  pair 6 320 rim (rim+1)
+  pair 6 322 (rim+1) rim
+  pair 7 641 rim rim
 
-private def stepParticle (c s : Trig.Rotation) (gravity : Gravity) (p : Particle n) :
-    StateM Page (Particle (n+1)) := do
+private def address (x y : Int) (hx : 0 ≤ x ∧ x < 320) (hy : 0 ≤ y ∧ y < 200) : Address :=
+  ⟨320*y.toNat + x.toNat,by omega⟩
+
+private def stepParticle (w : Writer stores σ) (slot : Fin 512)
+    (c s : Trig.Rotation) (gravity : Gravity) (p : Particle n) :
+    StateM σ (Particle (n+1)) := do
   let (u, depth) := rotate p c s
   let x := screen 160 u depth
-  let shadow := screen 100 (BoundedFixed.constant 524288) depth
-  if x < 0 || x ≥ 320 || shadow < 0 || shadow ≥ 200 then
-    return { p with vy := p.vy.widen _ _ (by omega) (by omega) }
-  modify fun page => Pixels.plot (Pixels.plot page x shadow 87) (x+1) shadow 87
-  let next := bounce p gravity
-  let y := screen 100 (next.y.up 10) depth
-  if 0 ≤ y && y < 200 then modify fun page => ball page x y depth
-  return next
+  let ground := screen 100 (BoundedFixed.constant 524288) depth
+  if h : (0 ≤ x ∧ x < 320) ∧ (0 ≤ ground ∧ ground < 200) then
+    let shadow := address x ground h.1 h.2
+    restore w (store slot 0) p.shadow.val 2
+    w.write (store slot 1) shadow.val 87
+    w.write (store slot 1) (shadow.val+1) 87
+    let next := bounce p.toMotion gravity
+    let y := screen 100 (next.y.up 10) depth
+    eraseBody w slot p.body
+    if hy : 0 ≤ y ∧ y < 200 then
+      let body := address x y h.1 hy
+      ball w slot body depth
+      return ⟨next,shadow,body⟩
+    else return ⟨next,shadow,p.body⟩
+  else
+    eraseBody w slot p.body
+    restore w (store slot 5) p.shadow.val 2
+    let frozen : Motion (n+1) := { p.toMotion with vy := p.vy.widen _ _ (by omega) (by omega) }
+    return ⟨frozen,clippedShadow p.body,p.body⟩
 
 /-- The camera oscillates, then gains one angular step per tick every
     64 ticks. Sum the completed groups and the current partial group. -/
@@ -173,22 +233,38 @@ private def camera (age : Nat) : Angle :=
   let distance := (groups + 1) * (32 * groups + spin % 64)
   .ofSteps (base - distance)
 
-/-- The simulation clock starts after the lead-in. Each bounce grows
-    the velocity bound by exactly one step of the gravity budget. -/
-def simulation : Scene 2450 :=
-  Scene.indexed (fun t => Cloud t.val) (.replicate _ {}) fun t state =>
-    let angle := camera t.val
-    let c := Trig.coefficient (Trig.cos angle)
-    let s := Trig.coefficient (Trig.sin angle)
-    let gravity : Gravity := .ofScaled (3 - ((t.val+1)/32 - 59) : Nat)
-    let (next, page) := ((inject state).mapM (stepParticle c s gravity)).run floor
-    (⟨320, 200, page, lighting (130+t.val)⟩, next)
+/-- A launch overwrites motion in one slot. Erases and new draws then
+    run in slot order, so a late erase may cut into an earlier sprite. -/
+def paint (writer : Writer stores σ) (t : Fin 2450) (cloud : Cloud t.val) :
+    StateM σ (Cloud (t.val+1)) :=
+  let angle := camera t.val
+  let c := Trig.coefficient (Trig.cos angle)
+  let s := Trig.coefficient (Trig.sin angle)
+  let gravity : Gravity := .ofScaled (3 - ((t.val+1)/32 - 59) : Nat)
+  let launched := inject cloud
+  Vector.ofFnM fun slot => stepParticle writer slot c s gravity launched[slot]
 
-def scene : Scene 2580 :=
-  let lead : Scene 130 := Scene.draw fun t => ⟨320, 200, floor, lighting t.val⟩
-  lead.seq simulation
+structure State (steps : Nat) where
+  cloud : Cloud steps := .replicate _ {}
+  page : Page := floor
 
-/-- The water cue arrives as soon as the white flash has faded to black. -/
-def complete : Scene 2572 := scene.take 2572
+abbrev Timing := Vector (Deadline stores) 2442
+
+/-- The water cue cuts the full show eight ticks before the end of
+    the short version. Those last eight ticks are already black. -/
+def simulation (timing : Timing) : Scene 2450 :=
+  let deadlines := timing ++ Vector.replicate 8 (Fin.last stores)
+  Scene.indexed (fun t => State t.val) {} fun t state =>
+    let (next,pages) := (paint (scan deadlines[t]) t state.cloud).run ⟨state.page,state.page⟩
+    (⟨320,200,pages.visible,lighting (130+t.val)⟩, ⟨next,pages.memory⟩)
+
+def scene (timing : Timing) : Scene 2580 :=
+  -- The cube's tripled rows persist for two black refreshes.
+  let transfer : Pixels 320 400 := Vector.ofFn fun i =>
+    floor[320*(i.val/960) + i.val%320]
+  let lead : Scene 130 := Scene.draw fun t =>
+    if t.val < 2 then ⟨320,400,transfer,.replicate _ .black⟩
+    else ⟨320,200,floor,lighting t.val⟩
+  lead.seq (simulation timing)
 
 end Second.Balls

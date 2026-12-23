@@ -145,6 +145,27 @@ The [cube](Second/Effects/Cube.lean) begins at tick 24,152. Its [texture sine](h
 
 All **2,713 complete Plasma pictures** and **2,004 cube pictures** match at every displayed pixel. Tick 21,514 has only 150 of 200 rows, and all 150 match separately. All 2,588 active fields and 2,000 rotating cube pictures also match the raw indices. Across the chapter, 76 white frames and two black transfers have different underlying indices that display identically.
 
+## Particles and tunnel trails
+
+The [particle loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/DOTS/MAIN.C#L91-L123) shuffles 512 slots. Its [launch cursor](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/DOTS/MAIN.C#L196-L215) has no explicit initial value in the published C. Below the first 50 lines, 484,882 pixels across the sequence had two competing writes from different slots with distinguishable results. Of 512 possible starting positions, only 189 agreed with all those results. The [Lean simulation](Second/Effects/Balls.lean) starts there and keeps the original gravity, damping and projection.
+
+Each slot remembers the addresses of its previous shadow and body. Launching a particle replaces its motion and preserves these addresses. The [draw loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/DOTS/ASM.ASM#L113-L216) restores the old shadow, draws the new one, restores three four-byte rows and draws the ball. A later erase can remove a neighbor's pixels. On a rejected projection, the last background word read becomes the next shadow address. For reads beyond the floor, the model uses the capture's apparent fill byte `0xBB`. This accounts for a repeatable erase at address `0xBBBB`.
+
+The [tunnel](Second/Effects/Tunnel.lean) first draws a ring at local tick 26. The retail recording uses depths 74 through 4, while the [published Pascal loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/TUNNELI/TUN10.PAS#L148-L205) starts at 80. The last two rings still erase pixels when fully clipped. The horizontal test runs before adding the row offset, so a rejected column is itself the next erase address. A clipped row selects memory beyond the display. The trail history preserves that distinction for every point.
+
+### Measuring scanout
+
+The [writer](Second/Scanout.lean) tracks two pages. One holds all completed writes for the next draw. The other shows what the display saw as it read each band of 50 rows. In this recording only the first band can catch a write in progress. A particle has eight store positions and a tunnel point has two. Bytes of the same word or dword share a position.
+
+The [calibration tool](tools/calibrate_dots.py) runs the same Lean drawing functions with a [store recorder](tools/Frames.lean) that ignores the timing profiles. For each refresh it finds the latest store boundary consistent with all 16,000 recorded indices in the first band. Sometimes several boundaries produce the same image. The [particle](timing/MINVBALL.txt) and [tunnel](timing/TUNNELI.txt) profiles store one bounded count per refresh. The player computes all positions, colors and erases in Lean. To reproduce the profiles from the repository root, run
+
+```sh
+python3 -B tools/calibrate_dots.py ~/Downloads/SRReference.zip --part minvball | cmp - timing/MINVBALL.txt
+python3 -B tools/calibrate_dots.py ~/Downloads/SRReference.zip --part tunneli | cmp - timing/TUNNELI.txt
+```
+
+All **2,571 complete particle pictures** and **1,061 tunnel pictures** match the displayed colors, raw indices and full palettes of the calibration run. The 300 recorded rows at tick 26,157 also match. These measurements describe the supplied DOSBox configuration. The short cut uses the same timing and finishes with eight additional black refreshes.
+
 ## Repeating the video comparison
 
 From the project root, run the [comparison tool](tools/compare.py) with Python 3, NumPy and the `zstd` command available. The [optional Lean interpreter](tools/Frames.lean) streams the normal show or the selected chapter. Neither the player nor `lake test` needs these comparison dependencies.

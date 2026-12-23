@@ -14,8 +14,39 @@ private def capture (sink : IO.FS.Stream) : Interpreter IO (Progress n) where
     sink.write ⟨frame.pixels.toArray⟩
     return clock.advance block
 
+/-- Record the first band's stores before applying any scanout deadline.
+    Each record has a little-endian store position, address and color. -/
+private def record (n : Nat) (_ : n ≤ 65536 := by decide) : Scanout.Writer n ByteArray where
+  put k i color bytes :=
+    let word (buf : ByteArray) (v : Nat) := (buf.push v.toUInt8).push (v / 256).toUInt8
+    if i.val < 320*50 then (word (word bytes k.val) i.val).push color else bytes
+
+private def send (out : IO.FS.Stream) (bytes : ByteArray) : IO Unit := do
+  out.putStr s!"{bytes.size}\n"
+  out.write bytes
+
+private def particleStores (out : IO.FS.Stream) : IO Unit := do
+  let rec loop (i : Nat) (cloud : Balls.Cloud i) (remaining : Nat)
+      (fits : i + remaining ≤ 2450) : IO Unit := do
+    match h : remaining with
+    | 0 => pure ()
+    | n+1 =>
+      let (next,bytes) := (Balls.paint (record Balls.stores) ⟨i,by omega⟩ cloud).run .empty
+      send out bytes
+      loop (i+1) next n (by omega)
+  loop 0 (.replicate _ {}) 2442 (by decide)
+
+private def tunnelStores (out : IO.FS.Stream) : IO Unit := do
+  let mut history := Tunnel.initial
+  for h : i in [:1061] do
+    let (next,bytes) := (Tunnel.paint (record Tunnel.stores) Embedded.tunnel ⟨i,h.upper⟩ history).run .empty
+    send out bytes
+    history := next
+
 def main (args : List String) : IO Unit := do
   let out ← IO.getStdout
+  if args == ["--stores", "minvball"] then return ← particleStores out
+  if args == ["--stores", "tunneli"] then return ← tunnelStores out
   let timeline := demo.timeline
   let (selection,parts) ← match args with
     | [] => pure (timeline.all, timeline.chapters)

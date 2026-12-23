@@ -5,15 +5,15 @@ import AssetCompiler.Emit
 namespace AssetCompiler.Tunnel
 open Second Second.Tunnel
 
-/-- Each ring passes through 77 depths, from 80 down to 4. The path
+/-- Each ring passes through 71 depths, from 74 down to 4. The path
     supplies its center and the depth selects a circle from the point data. -/
 def geometry (path : Bytes (2*(4097+2049))) (points : Bytes (138*64*4)) : Geometry :=
   let sine := (path.slice 0 (2*4096)).words.map (Fixed.ofWhole (u := .pixel))
   let cosine := (path.slice (2*4097) (2*2048)).words.map (Fixed.ofWhole (u := .pixel))
   let wave (n : Nat) := sine.get (Fin.ofNat 4096 n)
   let center (t : Nat) := (-wave (3*t), wave (2*t) - cosine.get (Fin.ofNat 2048 t) + wave 0)
-  let circles := Vector.ofFn fun i : Fin 77 =>
-    let depth := 80 - i.val
+  let circles := Vector.ofFn fun i : Fin 71 =>
+    let depth := 74 - i.val
     let radius : Fin 138 := ⟨16384 / (7*depth + 95), by
       apply (Nat.div_lt_iff_lt_mul (by omega)).2
       omega⟩

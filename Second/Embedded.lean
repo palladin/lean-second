@@ -65,7 +65,7 @@ def poses (x y dx dy : Vector Int16 2000) : Vector Zoom.Pose 2000 :=
 def points (xs ys : Vector UInt16 n) : Vector Tunnel.Point n :=
   Vector.ofFn fun i => ⟨.ofWhole xs[i], .ofWhole ys[i]⟩
 
-def circles (v : Vector Tunnel.Point (77*64)) : Vector Tunnel.Circle 77 :=
+def circles (v : Vector Tunnel.Point (71*64)) : Vector Tunnel.Circle 71 :=
   Vector.ofFn fun i => Vector.ofFn fun j => v[64*i.val+j.val]
 
 end Second.Embedded

@@ -264,10 +264,10 @@ private def checkVisuals : IO Unit := do
   expect (tunnel.height == 200 && tunnel.pixels.toArray.all (· == 0)) "tunnel starts at local zero"
   expect (tunnel.palette[128] == Color.gray 38 && tunnel.palette[132] == Color.black)
     "tunnel grey ramp"
-  let (dark, trail) := s.tunnel.step 19 (s.tunnel.stateAt 19)
-  let (ring, _) := s.tunnel.step 20 trail
+  let (dark, trail) := s.tunnel.step 25 (s.tunnel.stateAt 25)
+  let (ring, _) := s.tunnel.step 26 trail
   expect (dark.pixels.toArray.all (· == 0) &&
-          (ring.pixels.toArray.filter (· == 126)).size == 64) "first visible tunnel ring"
+          ring.pixels.toArray.countP (· == 121) == 64) "first visible tunnel ring at depth 74"
   let face := Lens.scene s.portrait
   let still := face.frameAt 250
   expect (still.pixels.toArray == AssetCompiler.portrait.pixels.toArray) "artist portrait on screen"
@@ -283,16 +283,17 @@ private def checkVisuals : IO Unit := do
   expect (zoom.rgb == (face.frameAt (1185+37)).rgb) "short and full zoom share the portrait"
   expect (zoom.width == 160 && zoom.height == 100 && zoom.rgb.size == 48000)
     "native zoom raster"
-  let particles : Balls.Cloud 500 := Balls.simulation.stateAt 500
-  let orbit := particles[75]
+  let simulation := Balls.simulation Embedded.ballScan
+  let particles : Balls.Cloud 500 := (simulation.stateAt 500).cloud
+  let orbit := particles[405]
   expect (orbit.x.toInt32 == .literal 14080 &&
           orbit.z.toInt32 == .literal 0 && orbit.y.toInt16 == .literal 3743) "first orbit launch"
   -- Starting with an empty cloud isolates the launch at one local tick.
   let launch (age : Fin 2450) : Balls.Cloud (age.val+1) :=
-    (Balls.simulation.step age (.replicate _ {})).2
-  let vortex := (launch 899)[289]
+    (simulation.step age {}).2.cloud
+  let vortex := (launch 899)[141]
   expect (vortex.y.toInt16 == .literal 7703) "first vortex launch"
-  let scattered := (launch 1699)[251]
+  let scattered := (launch 1699)[279]
   expect (scattered.x.toInt16 == .literal (-14776) && scattered.z.toInt16 == .literal (-12562))
     "first scatter launch"
   let emitted (age : Fin 2450) := (launch age).toArray.any fun p =>
@@ -384,7 +385,7 @@ private def checkVisuals : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure Terrain.scene.step 1 Terrain.scene.start
 #guard_msgs (drop info) in
-#check_failure Balls.simulation.step 4 (Balls.simulation.stateAt 3)
+#check_failure (Balls.simulation Embedded.ballScan).step 4 ((Balls.simulation Embedded.ballScan).stateAt 3)
 
 -- Only completed pages can be presented, and only latched pages can be read.
 #guard_msgs (drop info) in
@@ -563,6 +564,14 @@ private def introMusic : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Timing.budgets 1 "9235 4840"
 #guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.deadlines 2 8 "0 9"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.deadlines 2 8 "1"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.deadlines 2 8 "1 x"
+#guard_msgs (drop info) in
+#check_failure Balls.simulation Embedded.tunnelScan
+#guard_msgs (drop info) in
 #check_failure (⟨1,2,(0 : UInt16)⟩ : Flight.Projected)
 
 private def pageTiming : IO Unit := do
@@ -658,6 +667,45 @@ private def glassRaster : IO Unit := do
   expect (a.pixels.toArray == b.pixels.toArray && a.palette != b.palette &&
           b.pixels.toArray != c.pixels.toArray && b.palette == c.palette)
     "a long draw updates the DAC before its page becomes visible"
+
+private def dotScanout : IO Unit := do
+  let blank : Scanout.Page := .replicate _ 0
+  let writer := Scanout.scan (⟨1,by decide⟩ : Scanout.Deadline 2)
+  let pages := writer.put 0 15999 12 ⟨blank,blank⟩
+  let pages := writer.put 1 15999 13 pages
+  let pages := writer.put 1 16000 14 pages
+  expect (pages.memory[15999] == 13 && pages.visible[15999] == 12 &&
+          pages.visible[16000] == 14) "first band deadline keeps late writes for the next refresh"
+  let origin : Tunnel.Point := (.ofWhole 0,.ofWhole 0)
+  let outside := Tunnel.project (.ofWhole 390,.ofWhole 30) origin
+  let above := Tunnel.project (.ofWhole 3,.ofWhole 65535) origin
+  expect (match outside, above with
+    | .clipped x, .plot y => x == 390 && y == 64003
+    | _, _ => false) "horizontal and vertical clipping keep distinct erase addresses"
+  let tunnel := visuals.tunnel
+  let hit := tunnel.frameAt 562
+  expect (hit.pixels.toArray.countP (· != 0) == 3577 &&
+          hit.pixels.toArray.extract 62 65 == #[0,71,0] &&
+          hit.palette[1] == ⟨0,0,42⟩ && hit.palette[255] == ⟨0,63,0⟩)
+    "tunnel overlap and retained DAC colors at global tick 11284"
+  let (last,state) := tunnel.step 1051 (tunnel.stateAt 1051)
+  let (empty,_) := tunnel.step 1052 state
+  expect (last.pixels.toArray.countP (· == 133) == 6 && empty.pixels.toArray.all (· == 0))
+    "trailing rings clear the page as the last dots leave"
+  let balls := visuals.balls
+  let lead := balls.frameAt 0
+  expect (lead.height == 400 && lead.pixels.toArray.countP (· == 64) == 960 &&
+          (balls.frameAt 2).height == 200) "tripled rows during the particle mode change"
+  let collision := balls.frameAt 145
+  let pos := 320*148+224
+  expect (collision.pixels.toArray.extract pos (pos+8) == #[112,87,112,112,87,87,112,87] &&
+          collision.palette[255] == ⟨31,0,15⟩) "overlapping shadows at global tick 26301"
+  expect (Balls.clippedShadow 0 == 0 && Balls.clippedShadow 63437 == 0xbbbb)
+    "clipped body restores carry a background word into the shadow address"
+  let orbit := balls.frameAt 650
+  expect (orbit.pixels.toArray.countP (· == 87) == 691 &&
+          orbit.pixels.toArray.countP (· != 0) == 32547)
+    "particle and shadow coverage at global tick 26806"
 
 private def plasmaScanout : IO Unit := do
   let scans := Plasma.schedule Embedded.plasmaCosts
@@ -876,6 +924,7 @@ def main : IO Unit := do
   pageTiming
   glassBanks
   glassRaster
+  dotScanout
   plasmaScanout
   cubeTexture
   scanConversion

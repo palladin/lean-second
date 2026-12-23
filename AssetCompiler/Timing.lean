@@ -30,10 +30,14 @@ private def parseBudget (row : String) : Option Second.Plasma.Budget := do
     return ⟨elapsed,active,⟨h.1,h.2.1⟩,h.2.2⟩
   none
 
-private def parseBudgets (n : Nat) (s : String) : Option (Vector Second.Plasma.Budget n) := do
-  let rows ← (s.trimAscii.toString.splitOn "\n").toArray.mapM parseBudget
-  if h : rows.size = n then return ⟨rows,h⟩
+private def column (n : Nat) (parse : String → Option α) (items : List String) :
+    Option (Vector α n) := do
+  let values ← items.toArray.mapM parse
+  if h : values.size = n then return ⟨values,h⟩
   none
+
+private def parseBudgets (n : Nat) (s : String) :=
+  column n parseBudget (s.trimAscii.toString.splitOn "\n")
 
 def budgets (n : Nat) (s : String)
     (ok : (parseBudgets n s).isSome := by native_decide) :
@@ -42,6 +46,23 @@ def budgets (n : Nat) (s : String)
 
 private def plasma := budgets 2588 (include_str "../timing/PLZPART.txt")
 
+/-- Store boundaries reached before the first 50 scanlines are read.
+    A deadline of zero or the full number of stores is meaningful. -/
+private def parseDeadlines (n stores : Nat) (s : String) :=
+  let parse (item : String) : Option (Fin (stores+1)) := do
+    let k ← item.toNat?
+    if h : k < stores+1 then return ⟨k,h⟩
+    none
+  column n parse ((s.splitToList Char.isWhitespace).filter (!·.isEmpty))
+
+def deadlines (n stores : Nat) (s : String)
+    (ok : (parseDeadlines n stores s).isSome := by native_decide) :
+    Vector (Fin (stores+1)) n :=
+  (parseDeadlines n stores s).get ok
+
+private def dots := deadlines 2442 (512*8) (include_str "../timing/MINVBALL.txt")
+private def rings := deadlines 1061 (71*64*2) (include_str "../timing/TUNNELI.txt")
+
 private def profile (name : String) (v : Vector (Fin 6) n) : String :=
   s!"def {name} : Vector (Duration .video) {n} := {Emit.values v.toArray}.map (fun c => ⟨c.val⟩)\n"
 
@@ -49,6 +70,8 @@ def emit : String :=
   let full := Emit.column 1100 (plasma.toArray.map (·.refresh - 8900))
   let active := Emit.column 40 (plasma.toArray.map (·.half - 4800))
   profile "landingCosts" landing ++ profile "cityCosts" city ++
+    s!"def ballScan := {Emit.values dots.toArray}\n" ++
+    s!"def tunnelScan := {Emit.values rings.toArray}\n" ++
     s!"def plasmaCosts : Vector Plasma.Budget 2588 := Vector.zipWith Plasma.Budget.ofColumns {full} {active}\n"
 
 end AssetCompiler.Timing

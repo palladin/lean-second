@@ -111,7 +111,7 @@ abbrev Point := Coordinate × Coordinate
 abbrev Circle := Vector Point 64
 structure Geometry where
   centers : Vector Point 1061
-  circles : Vector Circle 77
+  circles : Vector Circle 71
 end Tunnel
 
 namespace Plasma

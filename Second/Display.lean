@@ -2,6 +2,33 @@ import Second.Video
 
 namespace Second.Display
 
+/-- The 256-color mode starts with the 16 text colors, 16 grays,
+    nine 24-hue ramps, then eight black entries. Effects often update
+    only part of the DAC and read back the rest for a fade. -/
+def mode13 : Palette :=
+  let text : Vector Color 16 := #v[
+    ⟨0,0,0⟩, ⟨0,0,42⟩, ⟨0,42,0⟩, ⟨0,42,42⟩, ⟨42,0,0⟩, ⟨42,0,42⟩, ⟨42,21,0⟩, ⟨42,42,42⟩,
+    ⟨21,21,21⟩, ⟨21,21,63⟩, ⟨21,63,21⟩, ⟨21,63,63⟩, ⟨63,21,21⟩, ⟨63,21,63⟩, ⟨63,63,21⟩, ⟨63,63,63⟩]
+  let gray : Vector (Fin 64) 16 := #v[0,5,8,11,14,17,20,24,28,32,36,40,45,50,56,63]
+  let ramps : Vector (Vector (Fin 64) 5) 9 := #v[
+    #v[0,16,31,47,63], #v[31,39,47,55,63], #v[45,49,54,58,63],
+    #v[0,7,14,21,28], #v[14,17,21,24,28], #v[20,22,24,26,28],
+    #v[0,4,8,12,16], #v[8,10,12,14,16], #v[11,12,13,15,16]]
+  let hues := Vector.ofFn fun i : Fin 216 =>
+    let ramp := ramps[i.val/24]
+    let up := ramp[i.val%4]
+    let down := ramp[4-i.val%4]
+    let lo := ramp[0]
+    let hi := ramp[4]
+    match i.val/4%6 with
+    | 0 => Color.mk up lo hi
+    | 1 => ⟨hi,lo,down⟩
+    | 2 => ⟨hi,up,lo⟩
+    | 3 => ⟨down,hi,lo⟩
+    | 4 => ⟨lo,hi,up⟩
+    | _ => ⟨lo,down,hi⟩
+  text ++ gray.map Color.gray ++ hues ++ Vector.replicate 8 Color.black
+
 /-- The two horizontal phases of a four-plane display. -/
 inductive Pan where
   | aligned | shifted
