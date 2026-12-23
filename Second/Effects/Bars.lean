@@ -52,6 +52,7 @@ private def palette (light : Nat) : Palette := Vector.ofFn fun i =>
 private structure Point where
   x : Int
   y : Int
+  deriving BEq
 
 /-- Intersect the polygon with one screen axis before rounding the
     scanline crossings. The swapped coordinates make the second pass
@@ -67,10 +68,14 @@ private def trim (vertices : Array Point) (last : Int) : Array Point := Id.run d
     if max fromPoint.y toPoint.y ≥ 0 && min fromPoint.y toPoint.y ≤ last then
       let start := project fromPoint toPoint
       let stop := project toPoint start
-      if start.y != fromPoint.y then result := result.push (⟨start.y,start.x⟩ : Point)
-      result := result.push ⟨stop.y,stop.x⟩
+      for p in [start,stop] do
+        let next := {x := p.y, y := p.x : Point}
+        if result.back? != some next then result := result.push next
     fromPoint := toPoint
-  return result
+  if result[0]? == result.back? then result := result.pop
+  -- The second clipping pass would reclip a line once and trace it
+  -- twice. Both XOR toggles cancel, even at rounded intersections.
+  return if result.size < 3 then #[] else result
 
 /-- Count a shared vertex only at the top end of its edge. -/
 private def edge (page : Page) (p q : Point) : Page := Id.run do
@@ -150,6 +155,7 @@ private def depart (image : Page) (n : Nat) : Page :=
     remaining three planes supply the trail of earlier orientations. -/
 private def draw (period : Period .source) (elapsed : Fin 2146) (s : State) : Frame × State := Id.run do
   let t := elapsed.val
+  if t == 2145 then return (⟨320,200,blank,Display.mode13⟩,s)
   if t < 189 then return (wipe period ⟨t⟩,s)
   if t == 189 then return (.black 320 200,s)
   let colors := palette (intensity period ⟨t⟩)

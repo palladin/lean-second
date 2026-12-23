@@ -19,6 +19,20 @@ private def transfer (old : Pixels 320 400) (pad : Page) : Pixels 320 400 :=
     else if page : address - 262144 < 64000 then pad[address - 262144] &&& 63
     else 0
 
+/-- In the first linear scan the bottom 16 lines still have only plane
+    three enabled. Its leading 16 bytes retain the landscape. -/
+private def firstPage (old : Pixels 320 400) (linear : Page) : Page :=
+  Vector.ofFn fun i =>
+    if i.val < 184*320 then linear[i]
+    else if i.val%4 != 3 then 0
+    else if i.val < 184*320+64 then old[278*320+160+(i.val-184*320)] ||| 192
+    else linear[i]
+
+/-- The final clear runs in plane order. The last plane survives until
+    the next refresh. -/
+private def clear (pad ship : Page) : Page :=
+  Vector.ofFn fun i => if i.val%4 == 3 then ship[i] else pad[i]
+
 /-- At the order 11 cue the writer starts sixteen refreshes before scanout.
     The final refresh clears the moving layer for PAM. -/
 def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
@@ -26,16 +40,20 @@ def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
   let landscape := Vector.ofFn fun i : Fin 256 => colors[192 + i.val%64]
   let switching := transfer horizon pad
   let linear := pad.map (· ||| 192)
+  let first := firstPage horizon linear
   let still : Frame := ⟨320, 200, pad, colors⟩
   let schedule := Schedule.scanout 505 16 .pad (Schedule.landing costs)
   Scene.draw fun t =>
     if t.val < 70 then ⟨320,400,horizon,landscape⟩
     else if t.val < 74 then ⟨320,400,switching,landscape⟩
+    else if t.val < 77 then ⟨320,200,first,landscape⟩
     else if t.val < 1049 then ⟨320,200,linear,if t.val < 1032 then landscape else colors⟩
     else if h : t.val < 1554 then
       match schedule.get ⟨t.val-1049, by omega⟩ with
       | .pad => still
-      | .pose i => ⟨320, 200, render hangar pad i, colors⟩
+      | .pose i =>
+        let ship := render hangar pad i
+        ⟨320, 200, if t.val == 1553 then clear pad ship else ship, colors⟩
     else still
 
 end Second.Landing

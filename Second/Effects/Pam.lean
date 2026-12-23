@@ -19,16 +19,30 @@ private def flash (age : Nat) : Nat :=
 
 abbrev State := Page × Page
 
+/-- Packet decompression can miss the first retrace in a four-tick slot.
+    The palette write for the first packet follows its flip by one tick. -/
+private def delay (slot : Fin 40) : Fin 3 :=
+  if slot == 39 then 2 else if slot == 1 || slot.val ≥ 29 then 1 else 0
+
+private def project (art : Art) (pages : State) (t : Fin 379) : State × Nat :=
+  if t.val < 200 then (pages, 0)
+  else if h : t.val < 360 then
+    let slot : Fin 40 := ⟨(t.val-200)/4, by omega⟩
+    let latch := (delay slot).val
+    let next := if t.val%4 == latch then
+        (paint pages.2 art.packets[slot.val], pages.1)
+      else pages
+    let dac := if slot == 0 then 1 else latch
+    (next, slot.val + if t.val%4 ≥ dac then 1 else 0)
+  else (pages, 41)
+
 /-- The landing pad stays visible through the lead-in. The projector
     advances every fourth tick and uses the first 40 of the 42 packets. -/
 def scene (art : Art) (landing : Frame) : Scene 379 :=
   Scene.stateful ((.replicate _ 0, .replicate _ 0) : State) fun t pages =>
-    if t.val < 196 then (landing, pages) else
-    let next := if h : 200 ≤ t.val ∧ t.val ≤ 356 ∧ t.val%4 = 0 then
-        let packet := art.packets.get ⟨(t.val-200)/4, by omega⟩
-        (paint pages.2 packet, pages.1)
-      else pages
-    let weight := 2 * flash ((t.val-197)/4)
+    if t.val < 195 then (landing, pages) else
+    let (next, age) := project art pages t
+    let weight := 2 * flash age
     (⟨320, 200, next.1, art.colors.map (Color.blend .white weight)⟩, next)
 
 end Second.Pam

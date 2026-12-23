@@ -22,10 +22,6 @@ private def skyPage (sky : Landscape) (t : Nat) : Screen := Id.run do
       let i := 320*(50+2*y)+x
       out := out.set i p (by omega)
       out := out.set (i+320) p (by omega)
-  if t == 5536 then
-    for hx : x in [:224] do
-      have : x < 224 := hx.upper
-      out := out.set (399*320+96+x) (sky.get ⟨offset+x, by omega⟩) (by omega)
   return out
 
 /-- The VGA still scans this page while the landing program loads. -/
@@ -54,14 +50,16 @@ private def creditStarts := #v[3223,3781,4339,4897]
 private def caption (t : Nat) : Option (Fin 7 × Fin 17 × Nat) := Id.run do
   for i in List.finRange 3 do
     let start := titleStarts[i]
-    if start ≤ t && t < start + 427 then
+    if start ≤ t && t < start + 428 then
       let age := t-(start+1)
-      return some (⟨i.val, by omega⟩, 0, min 63 (min age (428-age)))
+      -- Fade-out loads the unscaled lettering before its first decrement.
+      let light := if age < 364 then min 63 age else 428-age
+      return some (⟨i.val, by omega⟩, 0, light)
   for i in List.finRange 4 do
     let start := creditStarts[i]
     if start ≤ t && t < start + 512 then
       let drift := 16 - 2*((t-start)/18)
-      let age := t-(start+162)
+      let age := t-(start+161)
       return some (⟨i.val+3, by omega⟩, ⟨drift, by omega⟩, min 64 (min age (343-age)))
   return none
 

@@ -85,29 +85,38 @@ private def entrance (title : Logo.Picture) (board : Platform) (settled : Page) 
       ⟨320,200,checkerboard board.pixels heights[t.val-509],board.colors⟩
     else ⟨320,200,settled,board.colors⟩
 
-private def solids (board : Page) (colors : Palette) : Scene 2162 :=
-  let initial : Palette := Vector.ofFn fun i =>
+def initial (platform : Platform) : Display :=
+  let board := checkerboard platform.pixels heights[176]
+  let colors := platform.colors
+  let palette := Vector.ofFn fun i : Fin 256 =>
     if i.val < 16 then colors[i] else
     colors[i.val%8].map fun c => Color.dac (c.val + (if i.val%16 ≥ 8 then 16 else 0))
-  Scene.stateful ({vram := board, colors := initial} : Display) fun t state =>
-    let held : Frame := ⟨320,200,state.vram,state.colors⟩
+  { vram := board, colors := palette }
+
+def update (board : Page) (colors : Palette) (tick : Tick) (state : Display) : Display :=
+  match schedule[tick] with
+  | .finish => state
+  | .draw shape layout =>
+    let n := tick.val+1
+    let floor := if n < 786 then colors else ruby
+    let gain := if n < 790 then min 64 (764-n) else min 64 (2133-n)
+    let palette := (List.finRange 16).foldl (fun p i =>
+      p.set i.val (Color.blend .black (128-2*gain) floor[i.val])) state.colors
+    let (edges,next) := raster shape layout floor palette
+    merge state edges next board tick
+
+private def solids (start : Display) (colors : Palette) (timing : Timing) : Scene 2162 :=
+  Scene.stateful start fun t state =>
     if h : t.val < drawTicks then
       let tick : Tick := ⟨t.val,h⟩
-      match schedule[tick] with
-      | .finish => (held,state)
-      | .draw shape layout =>
-        let n := t.val+1
-        let floor := if n < 786 then colors else ruby
-        let gain := if n < 790 then min 64 (764-n) else min 64 (2133-n)
-        let palette := (List.finRange 16).foldl (fun p i =>
-          p.set i.val (Color.blend .black (128-2*gain) floor[i.val])) state.colors
-        let (edges,next) := raster shape layout floor palette
-        scan state shape edges next board tick
-    else if t.val < 2160 then (held,state)
+      let next := update start.vram colors tick state
+      let visible := scan state.vram next.vram timing[tick]
+      (⟨320,200,visible,next.colors⟩,next)
+    else if t.val < 2160 then (⟨320,200,state.vram,state.colors⟩,state)
     else (.black 320 200,state)
 
-def scene (title : Logo.Picture) (board : Platform) : Scene 3074 :=
-  let settled := checkerboard board.pixels heights[176]
-  (entrance title board settled).seq (solids settled board.colors)
+def scene (title : Logo.Picture) (board : Platform) (timing : Timing) : Scene 3074 :=
+  let start := initial board
+  (entrance title board start.vram).seq (solids start board.colors timing)
 
 end Second.Glenz

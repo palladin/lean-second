@@ -46,7 +46,7 @@ private def emitArt (name layout : String) (l : Layout) (back : Pixels 320 200)
   let tiles := name ++ "Map"
   s!"private def {tiles} := taps Scroll.{layout} {ys} {xs} {targets}\n" ++
     s!"def {name} : Scroll.Art Scroll.{layout} := ⟨{Emit.pixels back}, {Emit.palette colors}, " ++
-    s!"{Emit.pixels strip}, {Emit.rows tiles passes}⟩\n"
+    s!"{Emit.pixels strip}, {Emit.rows tiles passes}, by native_decide⟩\n"
 
 def emit : String :=
   emitArt "forest" "hills" hills (background Media.hills) (Media.hills.slice 10 768).colors

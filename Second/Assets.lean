@@ -57,6 +57,8 @@ def hills : Layout := ⟨2024,136,31,640,237,104,640,false⟩
 def lake : Layout := ⟨2074,675,34,400,158,159,390,true⟩
 
 def Layout.travel (l : Layout) := (l.ticks - 1 - l.start) / 3
+def Layout.stores (l : Layout) := if l.water then 8537 else 5210
+def Layout.draws (l : Layout) := if l.water then 1399 else 1866
 
 structure Tap (l : Layout) where
   row : Fin l.height
@@ -70,6 +72,7 @@ structure Art (l : Layout) where
   colors : Palette
   strip : Strip l
   passes : Vector (Array (Tap l)) 3
+  fits : ∀ i : Fin 3, passes[i].size ≤ l.stores
 end Scroll
 
 namespace Lens
@@ -78,7 +81,21 @@ structure Refraction where
   write : UInt16
   bank : UInt8
 
-abbrev Rows := Vector (Array Refraction) 116
+abbrev stores := 13986
+
+/-- The first pass of each row consists of aligned word writes. The
+    three remaining passes are byte writes. All address pairs are in
+    drawing order, alternating from the top and bottom of the lens. -/
+structure Row where
+  y : Fin 116
+  start : Nat
+  core : Nat
+  count : Nat
+  fits : core ≤ count ∧ start + count ≤ stores
+
+structure Plan where
+  samples : Vector Refraction stores
+  rows : Vector Row 116
 end Lens
 
 namespace Zoom

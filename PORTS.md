@@ -110,10 +110,10 @@ The comparison uses the first picture at 5.102676 seconds as the origin and roun
 
 | Chapter | Complete frames | Exact pictures | Different displayed pixels |
 | --- | ---: | ---: | ---: |
-| Landing, including the handoff from the landscape | 1,554 | 1,550 | 59 of 104,128,000 |
+| Landing, including the handoff from the landscape | 1,554 | 1,554 | 0 of 104,128,000 |
 | City, including the opening and flash | 3,911 | 3,911 | 0 of 255,168,000 |
 
-These results measure agreement with the DOSBox run used for calibration. Other machines can draw at different speeds. The landing differences occur on three refreshes during the page conversion and one at the end of the approach. Unused palette entries can differ even when displayed colors agree.
+These results measure agreement with the DOSBox run used for calibration. Other machines can draw at different speeds. The [landing](Second/Effects/Landing.lean) preserves plane three in the last 16 rows for three refreshes during the page conversion. Its final clear reaches that plane one refresh after the other three. Unused palette entries can differ even when displayed colors agree.
 
 ## Glenz
 
@@ -123,11 +123,17 @@ The [schedule](Second/Glenz/Schedule.lean) gives each front-facing glass triangl
 
 The [original span writer](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/GLENZ/NEW.ASM#L66-L145) compares the previous and current XOR spans before touching video memory. The [Lean renderer](Second/Glenz/Raster.lean) keeps the completed page for the next draw and shows the bytes available as each 50-row band is read. The new palette can already be visible while the old geometry is still on screen.
 
-The timing model was calibrated against the local DOSBox capture. A draw spans another refresh at 1,875 projected edge crossings, or 1,700 when catching up. For partial writes, one band lasts 50,000 relative work units. Setup costs 26,000 for one solid or 36,500 for two. Sorting costs 45 per projected crossing, merging costs 7 per triangle edge in each list and a changed byte costs 6. These estimates use geometry and changed spans. No per-frame corrections are stored.
+A draw spans another refresh at 1,875 projected edge crossings, or 1,700 when catching up. The [band timing](timing/GLENZ.txt) gives the number of changed bytes visible in each band in increasing address order. The value 16,000 allows every change through. A completed page becomes the input to the next merge even when scanout misses the last few writes.
 
-All 2,155 active refreshes matched the entire six-bit palette. They contain 1,589 draws and 566 completion refreshes. Across the whole chapter, 2,579 of 3,073 complete pictures matched exactly, with **99.972% mean pixel agreement**. Tick 8,160 is excluded because its final 100 rows are missing. A separate check matched all 300 recorded rows.
+All 2,155 active refreshes match the entire six-bit palette. They contain 1,589 draws and 566 completion refreshes. The entire chapter matches the displayed colors and indices of all 3,073 complete pictures and all 300 recorded rows at tick 8,160.
 
-The other 494 complete pictures differed at 55,008 displayed pixels in total. Every differing index lay on a write where the capture and renderer showed opposite sides of the same update. The largest difference was 658 pixels on rows 160–179 at tick 10,564.
+## Cuts and flashes
+
+The [explosion](Second/Effects/Pam.lean) starts its flash at local tick 195. Packet decoding and the DAC have separate latches. The first page becomes visible at 200 and the palette changes at 201. The next two swaps land at 205 and 208. The [title](Second/Effects/Logo.lean) holds the explosion's near-white palette through local tick 32 before changing to white. Its first 400-line frame is at 37.
+
+The last pan of the [interference rings](Second/Effects/Techno.lean) moves the viewport down one line after the overlay stops. The renderer reconstructs the exposed row from earlier byte-aligned writes to plane three. The [rotating bars](Second/Effects/Bars.lean) coalesce duplicate corners between clipping passes, so a rectangle that collapses to a line contributes no XOR span. The [shutdown](Second/Effects/PanicEnd.lean) wraps at four 64 KiB VGA planes. Display stride and row doubling change on different retraces. After collapse, only the point's DAC entry follows the [original cosine](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/PANIC/SHUTDOWN.C#L57-L137).
+
+The [spring scaler](Second/Effects/Ice.lean) retains its last source row and width when it clears a line. On rebound the same key can leave the line blank, as in the [original loop](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/JPLOGO/JP3.C#L68-L102). The [credit handoff](Second/Effects/Credits.lean) shows the first caption's odd font rows during the last three refreshes of the closing logo. The compiler typesets both fields from the same font. In the final scroll the first font row briefly appears at address zero, and returning to text mode exposes the cursor for eight refreshes.
 
 ## Plasma and the cube
 
@@ -155,7 +161,7 @@ The [tunnel](Second/Effects/Tunnel.lean) first draws a ring at local tick 26. Th
 
 ### Measuring scanout
 
-The [writer](Second/Scanout.lean) tracks two pages. One holds all completed writes for the next draw. The other shows what the display saw as it read each band of 50 rows. In this recording only the first band can catch a write in progress. A particle has eight store positions and a tunnel point has two. Bytes of the same word or dword share a position.
+The [writer](Second/Scanout.lean) tracks two pages. One holds all completed writes for the next draw. The other shows what the display saw as it read each band of 50 rows. For the particles and the tunnel only the first band can catch a write in progress. A particle has eight store positions and a tunnel point has two. Bytes of the same word or dword share a position.
 
 The [calibration tool](tools/calibrate_dots.py) runs the same Lean drawing functions with a [store recorder](tools/Frames.lean) that ignores the timing profiles. For each refresh it finds the latest store boundary consistent with all 16,000 recorded indices in the first band. Sometimes several boundaries produce the same image. The [particle](timing/MINVBALL.txt) and [tunnel](timing/TUNNELI.txt) profiles store one bounded count per refresh. The player computes all positions, colors and erases in Lean. To reproduce the profiles from the repository root, run
 
@@ -165,6 +171,26 @@ python3 -B tools/calibrate_dots.py ~/Downloads/SRReference.zip --part tunneli | 
 ```
 
 All **2,571 complete particle pictures** and **1,061 tunnel pictures** match the displayed colors, raw indices and full palettes of the calibration run. The 300 recorded rows at tick 26,157 also match. These measurements describe the supplied DOSBox configuration. The short cut uses the same timing and finishes with eight additional black refreshes.
+
+### Measuring the glass, projected text and lens
+
+The [band calibration tool](tools/calibrate_bands.py) compares the original indices to the untimed Lean writers. It rejects a scan if no prefix of the writes can produce it. A deadline selects how far the renderer has progressed when the display reads a band. The files contain counts only. All colors and addresses come from the renderer. These measurements describe the same capture used to check the results.
+
+| Profile | Rows | Meaning of one row |
+| --- | ---: | --- |
+| [Glenz](timing/GLENZ.txt) | 2,155 | Four independent counts of changed bytes, one per band. |
+| [Forest](timing/MNTSCRL.txt) | 1,866 | Store positions at the ends of the first and second bands, up to 5,210 per pass. |
+| [Water](timing/RAYSCRL.txt) | 1,399 | The same two boundaries, up to 8,537 stores per pass. |
+| [Lens](timing/LNSZOOM.txt) | 715 | First-band boundary in a 13,986-slot sequence. Both bytes of an aligned word share a slot. |
+
+The [projector](Second/Effects/Scroll.lean) updates one map per refresh. Each zero texel restores its underlying background pixel. The [lens](Second/Effects/Lens.lean) follows the [outside-in row order](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/LENS/MAIN.C#L49-L77). Its [core pass](https://github.com/mtuomi/SecondReality/blob/5ac51c69f590535c0b937c77a6d2e18654b453ea/LENS/ASM.ASM#L22-L90) aligns an odd starting address with a byte write, copies the words right to left and handles a trailing byte. Slots for clipped rows stay empty. The zoom doubles columns four refreshes before it doubles rows.
+
+```sh
+python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part glenz | cmp - timing/GLENZ.txt
+python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part mntscrl | cmp - timing/MNTSCRL.txt
+python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part rayscrl | cmp - timing/RAYSCRL.txt
+python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part lnszoom | cmp - timing/LNSZOOM.txt
+```
 
 ## Repeating the video comparison
 
@@ -184,7 +210,7 @@ The [chapter table](ROADMAP.md#visual-measurements) uses frame order. The tool a
 
 The 96 files in [assets](assets) total 3,318,140 bytes. The local project archive supplied the source data. The retail DOSBox run in `SRReference.zip` supplied timing measurements for the scene changes, illustrated credit pauses and audio clock. Lean computes the frames and music during playback. Neither archive is required at runtime.
 
-The recording represents one machine configuration. Some differences remain where the original updated the screen while it was being scanned, especially in the glass solids. The closing scroll holds each row for two refreshes at 70.086 Hz. Near the end, the slightly faster DOSBox refresh can put the nearest recorded frame one tick ahead.
+The full show matches every displayed pixel in refresh order, including all captured rows of partial scans. The [measurement table](ROADMAP.md#visual-measurements) distinguishes displayed RGB from the original indices and DAC state. With nearest-timestamp pairing, 4,502 pictures differ from ticks 59,303 through 68,305 in the closing scroll. Its two-refresh row hold is intact. The slightly faster capture clock selects the next picture during part of the scroll, giving 99.75115% mean agreement across the full show.
 
 The [portrait decoder](AssetCompiler/PBM.lean) reads the artist’s `LENS/LENSPIC.BBK` directly. Its 320 × 200 indexed image matches the retail recording, including the pentagram on the forehead. The development file `LENS.EXB` has the same palette and differs at 2,058 pixels. The reveal, refraction and rotating zoom all use the same decoded portrait.
 

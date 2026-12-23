@@ -21,6 +21,9 @@ def reveal (picture : Picture) (lead : Nat) : Scene ticks :=
 def title (picture : Picture) : Scene 175 :=
   let revealTitle : Scene 175 := reveal picture 42
   revealTitle.map fun t frame =>
-    if t.val < 32 then ⟨320,400,.replicate _ 15,.replicate _ (.gray 62)⟩ else frame
+    if t.val < 37 then
+      let light := if t.val < 33 then Color.gray 62 else .white
+      ⟨320,200,.replicate _ 15,.replicate _ light⟩
+    else frame
 
 end Second.Logo

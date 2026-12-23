@@ -1,5 +1,5 @@
 import Second.Effects.Logo
-import Second.Video
+import Second.Display
 import Second.Trig
 
 namespace Second.PanicEnd
@@ -85,20 +85,30 @@ private def squeeze (mem : Memory) (height : Fin 33) : Memory := Id.run do
   return out
 
 private def display (mem : Memory) (height start stride : Nat) (palette : Palette) : Frame :=
+  -- The four planes wrap at 64 KiB each, past the end of the picture.
   let page : Pixels 320 height := Vector.ofFn fun i =>
-    mem[640*((start+i.val/320*stride)%400)+i.val%320]
+    let address := (640*(start+i.val/320*stride)+i.val%320) % (4*65536)
+    if h : address < 640*400 then mem[address] else 0
   ⟨320,height,page,palette⟩
 
+/-- One DAC cycle of floor(32 + 31 cos(π a / 20)). The original's
+    truncated value of π puts the second zero crossing just below 32. -/
+private def pulse : Vector (Fin 64) 40 := #v[
+  63,62,61,59,57,53,50,46,41,36,32,27,22,17,13,10,6,4,2,1,
+  1,1,2,4,6,10,13,17,22,27,31,36,41,46,50,53,57,59,61,62]
+
 private def point (colors : Palette) (age : Nat) : Frame :=
-  let angle := 256 + (min age 59)*1024/40
-  let pulse := Color.dac (32 + Trig.oscillate (.ofSteps angle) 31).toNat
+  let light := pulse[min age 59 % 40]
   let page : Pixels 320 200 := .replicate _ 0
-  ⟨320,200,page.set 32160 1,colors.set 1 (.gray pulse)⟩
+  ⟨320,200,page.set 32160 1,colors.set 1 (.gray light)⟩
 
 def scene (pic : Logo.Picture) : Scene 440 :=
+  let pal := colors pic
+  let fade (amount : Nat) := (pal.map (Color.blend .white (amount*2))).set 0 .black
+  let last := fade 60
   Scene.stateful (prepare pic) fun t mem => Id.run do
-    let pal := colors pic
-    if t.val ≥ 61 then return (point pal (t.val-61),mem)
+    if t.val ≥ 438 then return (⟨320,200,.replicate _ 0,Display.mode13⟩,mem)
+    if t.val ≥ 60 then return (point last (t.val-61),mem)
     let heights : Vector (Fin 33) 11 := #v[32,26,21,17,14,11,9,7,5,4,3]
     let h := heights.get ⟨min 10 (t.val-3), by omega⟩
     let mut ram := mem
@@ -109,11 +119,9 @@ def scene (pic : Logo.Picture) : Scene 440 :=
         ram := ram.set (128000+x+i) 0 (by omega)
         ram := ram.set (128320-x-i) 0 (by omega)
     else if t.val ≥ 3 then ram := squeeze ram h
-    let amount := match t.val with | 0 => 0 | 1 => 3 | 2 => 20 | _ => 63-h.val
-    let faded := (pal.map (Color.blend .white (amount*2))).set 0
-      (if t.val == 1 then .white else .black)
-    let frame := if t.val < 2 then display ram 400 (if t.val == 0 then 100 else 0) 1 faded
-      else display ram 200 0 2 faded
+    let frame := if t.val == 0 then display ram 400 100 1 ((fade 3).set 0 .white)
+      else display ram (if t.val ≤ 3 then 400 else 200) 0 2
+        (fade (if t.val < 3 then 20 else 63-h.val))
     return (frame,ram)
 
 end Second.PanicEnd

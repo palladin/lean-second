@@ -570,6 +570,12 @@ private def introMusic : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Timing.deadlines 2 8 "1 x"
 #guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.bands 2 2 8 "1 2 3\n4"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.bands 1 2 8 "1 9"
+#guard_msgs (drop info) in
+#check_failure Glenz.scene Embedded.title Embedded.platform Embedded.forestScan
+#guard_msgs (drop info) in
 #check_failure Balls.simulation Embedded.tunnelScan
 #guard_msgs (drop info) in
 #check_failure (⟨1,2,(0 : UInt16)⟩ : Flight.Projected)
@@ -653,6 +659,10 @@ private def glassRaster : IO Unit := do
           first.toggles.atXY 1 4 == 0 && twice.toggles == blank &&
           twice.crossings.atXY 5 2 == 2) "Q16 half-open XOR edges"
   expect (platformRow (⟨3,by decide⟩ : Fin 6) == 49) "checkerboard stride truncates before scaling"
+  let new := ((blank.set 1 8).set 2 9).set 16000 10
+  let partialPage := scan blank new #v[1,0,16000,16000]
+  expect (partialPage[1] == 8 && partialPage[2] == 0 && partialPage[16000] == 0 &&
+          new[16000] == 10) "Glenz counts changed bytes independently in each band"
   let s := visuals.glenz
   let transfer := s.frameAt 510
   expect (transfer.height == 400 && transfer.pixels.toArray.countP (· != 0) == 5120 &&
@@ -667,6 +677,8 @@ private def glassRaster : IO Unit := do
   expect (a.pixels.toArray == b.pixels.toArray && a.palette != b.palette &&
           b.pixels.toArray != c.pixels.toArray && b.palette == c.palette)
     "a long draw updates the DAC before its page becomes visible"
+  expect ((s.frameAt 2916).pixels.toArray.countP (· != 0) == 26373)
+    "Glenz scanout during the last band at tick 10564"
 
 private def dotScanout : IO Unit := do
   let blank : Scanout.Page := .replicate _ 0
@@ -796,6 +808,9 @@ private def prologue : IO Unit := do
   let title := frame 1300
   expect (title.height == 400 && title.rgb.data.any (· > 220) &&
           (frame 1000).palette.toArray.all (· == .black)) "title lettering and fade"
+  expect ((frame 1491).palette[239] == .white && (frame 1553).palette[239] == .gray 1 &&
+          (frame 3448).palette[239] == .gray 62 && (frame 3664).palette[239] == .gray 61)
+    "lettering fade endpoints and landscape credit timing"
   expect ((frame 2890).pixels.toArray == (frame 2898).pixels.toArray &&
           (frame 2890).pixels.toArray != (frame 2899).pixels.toArray) "nine-tick pan"
   expect ((frame 5537).height == 400 && (frame 5538).rgb == (s.approach.frameAt 0).rgb)
@@ -807,12 +822,16 @@ private def prologue : IO Unit := do
   let flyby := s.approach.frameAt 1334
   expect (ship.rgb != pad.rgb && flyby.rgb != pad.rgb && flyby.rgb != ship.rgb) "landing geometry"
   let last := s.approach.frameAt 1554
-  let before := s.impact.frameAt 195
+  let before := s.impact.frameAt 194
   expect (last.rgb == pad.rgb && before.rgb == last.rgb) "PAM inherits the landing pad"
   let impact := Pam.scene Embedded.explosion pad
-  for h : i in [:3] do
-    have : i < 3 := h.upper
-    let tick : Fin 379 := ⟨200+4*i,by omega⟩
+  expect ((impact.frameAt 195).palette[0] == .gray 62 &&
+          (impact.frameAt 204).palette[0] == .gray 31 &&
+          (impact.frameAt 205).palette[0] == .gray 15 &&
+          (impact.frameAt 357).palette[0] == .gray 45 &&
+          (impact.frameAt 358).palette[0] == .gray 55)
+    "explosion palette latches"
+  for tick in ([200,205,208,317,358] : List (Fin 379)) do
     let pages := impact.stateAt tick.castSucc
     let (image, next) := impact.step tick pages
     expect (next.data.2 == pages.data.1 && next.data.1 != pages.data.2 &&
@@ -822,6 +841,60 @@ private def prologue : IO Unit := do
   let logo := demo.timeline.video.frameAt 7647
   let glenz := demo.timeline.video.frameAt 7648
   expect (logo.rgb == glenz.rgb) "title survives module switch"
+
+private def pixel (f : Frame) (x y : Nat) (index : UInt8) : Bool :=
+  if h : x < f.width ∧ y < f.height then
+    f.pixels.atXY ⟨x,h.1⟩ ⟨y,h.2⟩ == index
+  else false
+
+private def cuts : IO Unit := do
+  let s := Second.visuals
+  let first := s.approach.frameAt 74
+  let last := s.approach.frameAt 1553
+  expect (pixel first 3 184 210 && pixel first 63 184 208 && pixel first 64 184 0 &&
+          pixel last 159 97 7 && pixel last 160 97 239)
+    "landing plane conversion and the final plane clear"
+  let title := (Logo.title s.title).frameAt
+  expect ((title 32).palette[15] == .gray 62 && (title 33).palette[15] == .white &&
+          (title 36).height == 200 && (title 37).height == 400) "title mode switch"
+  let flash := s.techno.frameAt 1258
+  expect (pixel flash 2 0 11 && pixel flash 319 199 13 &&
+          pixel (s.techno.frameAt 1986) 159 100 11 &&
+          (s.techno.frameAt 3406).pixels.toArray.all (· == 0))
+    "last ring pan, collapsed bars and CRT handoff"
+  let crt := s.panic.frameAt
+  expect (pixel (crt 0) 319 399 56 && pixel (crt 1) 319 399 69 &&
+          (crt 3).height == 400 && pixel (crt 3) 40 84 63 && (crt 4).height == 200)
+    "CRT aperture wraps and split scan"
+  expect (pixel (crt 60) 160 100 1 && (crt 71).palette[1] == .gray 32 &&
+          (crt 91).palette[1] == .gray 31 && (crt 438).palette == Display.mode13)
+    "CRT phosphor pulse and reset"
+  let entry := (City.closing s.logo).frameAt
+  expect ((entry 627).pixels.toArray.countP (· != 0) == 684 &&
+          (entry 628).pixels.toArray.countP (· != 0) == 1489 &&
+          (entry 629).pixels.toArray.countP (· != 0) == 2249)
+    "odd field of the first caption before the mode switch"
+  let roll := Credits.roll.frameAt
+  expect (pixel (roll 2) 325 0 3 && pixel (roll 3) 325 399 3 &&
+          pixel (roll 23037) 0 13 7 && pixel (roll 23044) 7 14 7 &&
+          pixel (roll 23045) 7 14 0) "first scroll row and text cursor"
+
+private def projectionTiming : IO Unit := do
+  let forest := Scroll.forest.frameAt
+  let water := Scroll.water.frameAt 1637
+  expect (pixel (forest 235) 237 39 136 && pixel (forest 1936) 216 89 138 &&
+          (forest 2011).pixels.toArray.countP (· != 0) == 16000 &&
+          pixel water 50 34 251 && pixel water 210 69 217)
+    "timed projection passes and the cut after the first band"
+  let face := (Lens.scene visuals.portrait).frameAt
+  let flash := face 1188
+  expect (pixel (face 514) 101 41 79 && pixel (face 615) 162 42 132 &&
+          flash.height == 200 && pixel flash 6 10 57 && pixel flash 232 106 0 &&
+          (face 1189).height == 100) "aligned lens words and delayed row doubling"
+  expect (pixel (visuals.ice.frameAt 111) 160 393 0 &&
+          pixel (visuals.ice.frameAt 212) 160 312 0 &&
+          (visuals.ice.frameAt 465).pixels.toArray.countP (· != 0) == 74000)
+    "spring cache preserves blank lines and settles at full height"
 
 private def splice (s : Show n) (c : Chapter n) (cut : Nat) : IO Unit := do
   let part := c.take (cut+45)
@@ -929,6 +1002,8 @@ def main : IO Unit := do
   cubeTexture
   scanConversion
   prologue
+  cuts
+  projectionTiming
   lineup
   splice demo ⟨"transition",7643,500,by decide⟩ 5
   splice demo ⟨"restart",7643,500,by decide⟩ 9

@@ -12,7 +12,7 @@ def visuals : Visuals where
     Embedded.landingCosts (Alku.horizon Embedded.opening)
   impact := Pam.scene Embedded.explosion ⟨320,200,Embedded.pad,Embedded.lights⟩
   title := Embedded.title
-  glenz := Glenz.scene Embedded.title Embedded.platform
+  glenz := Glenz.scene Embedded.title Embedded.platform Embedded.glassScan
   tunnel := Tunnel.scene Embedded.tunnel Embedded.tunnelScan
   techno := Techno.scene Embedded.rings Embedded.troll Soundtrack.barPeriod
   panic := PanicEnd.scene Embedded.troll

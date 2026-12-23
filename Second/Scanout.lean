@@ -22,14 +22,19 @@ structure Pages where
   memory : Page
   visible : Page
 
+/-- Each 50-line band is sampled at its own store boundary. A profile
+    only needs entries for the bands the writer can miss. -/
+abbrev Bands (stores bands : Nat) := Vector (Deadline stores) bands
+
+@[inline] def bandScan (limits : Bands n bands) : Writer n Pages where
+  put k i color pages :=
+    let band := i.val / (320*50)
+    let ready := if h : band < bands then decide (k.val < limits[band].val) else true
+    let ⟨memory,visible⟩ := pages
+    ⟨memory.set i.val color, if ready then visible.set i.val color else visible⟩
+
 /-- Both dot loops finish before the second band is read. Keep completed
     memory for the next draw, including writes that missed the first band. -/
-def scan (deadline : Deadline n) : Writer n Pages where
-  put k i color pages :=
-    let ⟨memory,visible⟩ := pages
-    let visible := if k.val < deadline.val || i.val ≥ 320*50 then
-        visible.set i.val color
-      else visible
-    ⟨memory.set i.val color, visible⟩
+def scan (deadline : Deadline n) : Writer n Pages := bandScan #v[deadline]
 
 end Second.Scanout

@@ -44,7 +44,8 @@ def read (sheet : Pixels w h) (alphabet : Bytes n) (gap : Nat) (unused : Nat := 
   else failure
 
 /-- Lay out a centered line. Credit captions use every second scanline. -/
-def line (width height step : Nat) (face : Face w h) (codes : Array UInt8) :
+def line (width height step : Nat) (face : Face w h) (codes : Array UInt8)
+    (phase : Fin step) :
     Option (Pixels width height) := do
   let size := codes.foldl (fun x c => x + (face.glyphs.get c.toFin).width + 2) 0
   guard (size ≤ width && (step == 2 || size < width))
@@ -55,7 +56,7 @@ def line (width height step : Nat) (face : Face w h) (codes : Array UInt8) :
     if c != 32 then
       guard (step == 1 || glyph.width > 0)
       for hy : y in [:height] do
-        let src ← Data.bounded h (y*step)
+        let src ← Data.bounded h (y*step + phase.val)
         for hk : k in [:glyph.width] do
           have : k < glyph.width := hk.upper
           let ink := face.pixels.atXY ⟨glyph.left+k,by have := glyph.fits; omega⟩ src

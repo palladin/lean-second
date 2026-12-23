@@ -59,6 +59,13 @@ def scene (p : Portrait) : Scene 2000 :=
   let normal := texture p.page
   let turned := quarterTurn normal
   Scene.draw fun t =>
-    ⟨160, 100, rotate normal turned (p.motion.get t), p.palette.map (flash t)⟩
+    let page := rotate normal turned (p.motion.get t)
+    let colors := p.palette.map (flash t)
+    -- Horizontal doubling starts four retraces before line doubling.
+    if t.val < 4 then
+      let out : Pixels 320 200 := Vector.ofFn fun i =>
+        if h : i.val < 320*100 then page[i.val/2] else 0
+      ⟨320,200,out,colors⟩
+    else ⟨160,100,page,colors⟩
 
 end Second.Zoom

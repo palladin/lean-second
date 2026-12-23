@@ -7,7 +7,7 @@ open Second Second.Lens
 
 /-- Each row contains four drawing passes. The middle two supply explicit
     pairs of addresses, the last restores the rim of the portrait. -/
-private def decode (layers : Vector ByteArray 4) : Option Rows :=
+private def decode (layers : Vector ByteArray 4) : Option (Vector (Array Refraction) 116) :=
   Vector.ofFnM fun row => do
     let mut samples := #[]
     for layer in List.finRange 4 do
@@ -42,8 +42,15 @@ private def tint (base : Palette) (header : Bytes 215)
 
 /-- Resolve all four address passes and split the two portions of LENS.EXP.
     The player receives signed coordinates in the correct order. -/
-def emit : String :=
-  let v := lens.toArray.flatten
+def emit : String := Id.run do
+  let mut v := #[]
+  let mut rows := #[]
+  for k in List.finRange 116 do
+    let y : Fin 116 := ⟨if k.val%2 == 0 then k.val/2 else 115-k.val/2, by split <;> omega⟩
+    let samples := lens[y]
+    let core := (samples.filter (·.bank == 64)).size
+    rows := rows.push s!"(⟨{y.val},{v.size},{core},{samples.size},by decide⟩ : Lens.Row)"
+    v := v ++ samples
   let src := Emit.u16 (v.map (·.read))
   let dst := Emit.u16 (v.map (·.write))
   let banks := Emit.bytes ⟨v.map (·.bank)⟩
@@ -52,8 +59,7 @@ def emit : String :=
   let pose (k : Fin 4) := Emit.i16 ((Vector.ofFn fun i : Fin 2000 =>
     (track.motion.word (4*715 + 8*i.val + 2*k.val)).toUInt16).toArray)
   let colors := tint portrait.colors Media.lensHeader
-  s!"private def samples := refractions {src} {dst} ({banks})\n" ++
-  s!"def lens : Lens.Rows := {Emit.rows "samples" lens}\n" ++
+  return s!"def lens : Lens.Plan := ⟨refractions {src} {dst} ({banks}), {Emit.vector rows}⟩\n" ++
   s!"def portrait : Zoom.Portrait := ⟨{Emit.pixels portrait.pixels}, {Emit.palette portrait.colors}, " ++
   s!"{Emit.palette colors}, Vector.zip {xy 0} {xy 1}, poses {pose 0} {pose 1} {pose 2} {pose 3}⟩\n"
 

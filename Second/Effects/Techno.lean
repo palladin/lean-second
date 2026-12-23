@@ -21,6 +21,12 @@ private def interference (n : Nat) : Palette := Vector.ofFn fun i =>
 private def origin (a : Nat) : Fin 129 :=
   ⟨min 128 (64 + Trig.oscillate (.ofSteps a) 256 / 4).toNat, by omega⟩
 
+private def ripple (n y : Nat) : Fin 321 :=
+  let x := 89 + (origin (211+7*n)).val
+  let depth := min 15 ((n-350)/16)
+  let wave := Trig.oscillate (.ofSteps (7*(n+1) + 9*(y+1))) 256 / 8
+  ⟨min 320 (x + (wave * depth).tdiv 15).toNat, by omega⟩
+
 /-- A row of the viewport fits at every origin in the larger map. -/
 private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
   let a := 5*n
@@ -28,14 +34,10 @@ private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
   let x₁ := 96 + (origin a).val
   let y₁ := 36 + (origin (a+256)).val
   let y₂ := 36 + (origin (b+256)).val
-  let x₂ := 89 + (origin b).val
-  let depth := min 15 ((n-350)/16)
   let mut pixels := Vector.replicate (320*200) (0 : UInt8)
   for hy : y in [:200] do
     have : y < 200 := hy.upper
-    let wave := Trig.oscillate (.ofSteps (7*(n+1) + 9*(y+1))) 256 / 8
-    let shift := (wave * depth).tdiv 15
-    let u := min 320 (x₂ + shift).toNat
+    let u := (ripple n y).val
     let row₁ := 640*(y₁+y) + x₁
     let row₂ := 640*(y₂+y) + u
     for hx : x in [:320] do
@@ -44,8 +46,31 @@ private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
       pixels := pixels.set (320*y+x) p (by omega)
   return pixels
 
+/-- The display start moves down one row after the last overlay write.
+    Reconstruct just the newly exposed row of plane three. Each previous
+    pass wrote 44 bytes from a byte-aligned destination. -/
+private def flashPage (base overlay : Map) : Pixels 320 200 := Id.run do
+  let x := 96 + (origin (5*980)).val
+  let y := 36 + (origin (5*980+256)).val + 200
+  let pixels := scan base overlay 980
+  let mut line : Vector UInt8 320 := Vector.ofFn fun i => base[640*y+x+i.val]
+  for n in [1:981] do
+    let left := 96 + (origin (5*n)).val
+    let top := 36 + (origin (5*n+256)).val
+    let row := y-top
+    if row ≥ 200 then continue
+    let src := 640*(36+(origin (211+7*n+256)).val+row) + (ripple n row).val
+    let first := left/8*8
+    for hi : i in [first-x:min 320 (first+352-x)] do
+      have : i < min 320 (first+352-x) := hi.upper
+      let addr := src+x+i-left
+      if h : addr < 640*400 then
+        line := line.set i (base[640*y+x+i] ||| overlay[addr]) (by omega)
+  return pixels.extract 320 64000 ++ line
+
 private def rings (maps : Maps) : Scene 1261 :=
   let ⟨base, overlay⟩ := maps
+  let last := flashPage base overlay
   let center : Pixels 320 200 := Vector.ofFn fun i =>
     base.get ⟨640*(100+i.val/320) + 160 + i.val%320, by omega⟩
   let first : Pixels 320 200 := Vector.ofFn fun i =>
@@ -61,7 +86,7 @@ private def rings (maps : Maps) : Scene 1261 :=
       -- Panning starts immediately. The palette stays put for the first
       -- nine refreshes, then rotates one entry per refresh.
       let pal := (interference (n-9)).map (Color.blend .white flash)
-      ⟨320, 200, if n == 0 then first else scan base overlay n, pal⟩
+      ⟨320, 200, if n == 0 then first else if flash > 0 then last else scan base overlay n, pal⟩
 
 def scene (maps : Maps) (troll : Logo.Picture)
     (period : Period .source) : Scene 4006 :=

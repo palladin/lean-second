@@ -3,6 +3,7 @@ import ShowAssets
 import Second.Flight.Render
 import Second.Flight.Schedule
 import Second.Effects.Ice
+import Second.Effects.Credits
 
 namespace Second.City
 open Flight
@@ -90,6 +91,7 @@ private def finalPage := view (pose 3617)
 
 def closing (logo : Logo.Picture) : Scene 630 :=
   Scene.draw fun t =>
+    if h : 627 ≤ t.val then Credits.entry ⟨t.val-627,by omega⟩ else
     let pal := Vector.ofFn fun i : Fin 256 =>
       if i.val ≥ 170 then Color.white
       else if t.val ≥ 542 then Color.blend .black (2*(t.val-541)) logo.palette[i]

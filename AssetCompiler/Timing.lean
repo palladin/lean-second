@@ -63,6 +63,25 @@ def deadlines (n stores : Nat) (s : String)
 private def dots := deadlines 2442 (512*8) (include_str "../timing/MINVBALL.txt")
 private def rings := deadlines 1061 (71*64*2) (include_str "../timing/TUNNELI.txt")
 
+private def parseBands (ticks width stores : Nat) (s : String) :=
+  column ticks (parseDeadlines width stores) (s.trimAscii.toString.splitOn "\n")
+
+def bands (ticks width stores : Nat) (s : String)
+    (ok : (parseBands ticks width stores s).isSome := by native_decide) :
+    Vector (Vector (Fin (stores+1)) width) ticks :=
+  (parseBands ticks width stores s).get ok
+
+private def glass := bands 2155 4 16000 (include_str "../timing/GLENZ.txt")
+private def forest := bands 1866 2 5210 (include_str "../timing/MNTSCRL.txt")
+private def water := bands 1399 2 8537 (include_str "../timing/RAYSCRL.txt")
+private def lens := deadlines 715 Second.Lens.stores (include_str "../timing/LNSZOOM.txt")
+
+private def emitBands (name : String) (rows : Vector (Vector (Fin m) width) ticks) :=
+  let columns := (List.finRange width).toArray.map fun j =>
+    Emit.values (rows.toArray.map fun row => row[j])
+  s!"def {name} : Vector (Vector (Fin {m}) {width}) {ticks} :=\n" ++
+    s!"  let columns := {Emit.vector columns}\n  Vector.ofFn fun i => columns.map (·[i])\n"
+
 private def profile (name : String) (v : Vector (Fin 6) n) : String :=
   s!"def {name} : Vector (Duration .video) {n} := {Emit.values v.toArray}.map (fun c => ⟨c.val⟩)\n"
 
@@ -70,6 +89,8 @@ def emit : String :=
   let full := Emit.column 1100 (plasma.toArray.map (·.refresh - 8900))
   let active := Emit.column 40 (plasma.toArray.map (·.half - 4800))
   profile "landingCosts" landing ++ profile "cityCosts" city ++
+    emitBands "glassScan" glass ++ emitBands "forestScan" forest ++ emitBands "waterScan" water ++
+    s!"def lensScan := {Emit.values lens.toArray}\n" ++
     s!"def ballScan := {Emit.values dots.toArray}\n" ++
     s!"def tunnelScan := {Emit.values rings.toArray}\n" ++
     s!"def plasmaCosts : Vector Plasma.Budget 2588 := Vector.zipWith Plasma.Budget.ofColumns {full} {active}\n"

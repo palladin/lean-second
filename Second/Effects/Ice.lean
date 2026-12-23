@@ -61,38 +61,68 @@ private def bounds (t : Nat) : Int × Int :=
       ((scaled l*(3-f)+scaled r*f).tdiv 3).tdiv 16
     (mix a.top b.top, mix a.bottom b.bottom)
 
-private def deform (picture : Logo.Picture) (top bottom : Int) : Pixels 320 400 := Id.run do
-  let height := (bottom-top).toNat
-  let compression := (400 - (bottom-top)).tdiv 8
-  let mut pixels := Vector.replicate (320*400) (0 : UInt8)
-  for hy : y in [:400] do
-    have : y < 400 := hy.upper
-    let row := (y : Int) - top
-    if h : 0 ≤ row ∧ row.toNat < height then
-      let v := Logo.rescale 400 (⟨row.toNat, h.2⟩ : Fin height)
-      let phase := v.val*32/25
-      let wave := if phase == 256 then 255 else Trig.oscillate (.ofSteps phase) 256
-      let width := (184 + (4*compression*wave+128).tdiv 256).toNat
-      let radius := min 127 (width/2)
-      let left := 160-radius
-      let span := 2*radius+1
-      for hx : x in [:span] do
-        have : x < span := hx.upper
-        let u := min 184 ((x*185+radius)/span)
-        let ink := if u == 184 then 65 else
-          let c := picture.pixels.atXY ⟨70 + u, by omega⟩ v
-          if c == 0 then 64 else c
-        pixels := pixels.set (320*y + left + x) ink (by omega)
+private structure Row where
+  source : Fin 400
+  radius : Fin 128
+  deriving BEq
+
+private structure Line where
+  key : Option Row := none
+  visible : Bool := false
+
+private abbrev Cache := Vector Line 400
+private abbrev Page := Pixels 320 400
+private def blank : Page := .replicate _ 0
+private def empty : Cache := .replicate _ {}
+
+private def stretch (v : Fin 400) (compression : Int) : Row :=
+  let phase := v.val*32/25
+  let wave := if phase == 256 then 255 else Trig.oscillate (.ofSteps phase) 256
+  let width := (184 + (4*compression*wave+128).tdiv 256).toNat
+  ⟨v, ⟨min 127 (width/2), by omega⟩⟩
+
+private def paint (picture : Logo.Picture) (page : Page) (y : Fin 400) (row : Row) : Page := Id.run do
+  let radius := row.radius.val
+  let left := 160-radius
+  let span := 2*radius+1
+  let mut pixels := page
+  for hx : x in [:span] do
+    have : x < span := hx.upper
+    let u := min 184 ((x*185+radius)/span)
+    let ink := if u == 184 then 65 else
+      let c := picture.pixels.atXY ⟨70 + u, by omega⟩ row.source
+      if c == 0 then 64 else c
+    pixels := pixels.set (320*y.val + left + x) ink (by omega)
   return pixels
 
+/-- Blanking a line leaves the scaler's last source and width intact.
+    When the spring reverses, a cache hit can leave that line blank. -/
+private def deform (picture : Logo.Picture) (top bottom : Int) (cache : Cache) : Page × Cache := Id.run do
+  let height := (bottom-top).toNat
+  let compression := (400 - (bottom-top)).tdiv 8
+  let mut pixels := blank
+  let mut keys := cache
+  for y in List.finRange 400 do
+    let row := (y.val : Int) - top
+    if h : 0 ≤ row ∧ row.toNat < height then
+      let v := Logo.rescale 400 (⟨row.toNat, h.2⟩ : Fin height)
+      let key := stretch v compression
+      if !cache[y].visible && cache[y].key == some key then continue
+      keys := keys.set y.val ⟨some key,true⟩
+      pixels := paint picture pixels y key
+    else if cache[y].visible then
+      keys := keys.set y.val {cache[y] with visible := false}
+  return (pixels, keys)
+
 def hold (picture : Logo.Picture) : Logo.Picture :=
-  ⟨deform picture 0 400, (PanicEnd.colors picture).set 64 .black⟩
+  ⟨(deform picture 0 400 empty).1, (PanicEnd.colors picture).set 64 .black⟩
 
 def scene (picture : Logo.Picture) : Scene 785 :=
-  let still := hold picture
-  Scene.draw fun t =>
-    let (a, b) := bounds t.val
-    let pixels := if a == 0 && b == 400 then still.pixels else deform picture a b
-    ⟨320, 400, pixels, still.palette⟩
+  let colors := (PanicEnd.colors picture).set 64 .black
+  Scene.stateful empty fun t state =>
+    let (a,b) := bounds t.val
+    -- The initial drop uses a plain copy. Only the spring uses the scaler.
+    let (page,keys) := deform picture a b state
+    (⟨320,400,page,colors⟩,if t.val < 87 then empty else keys)
 
 end Second.Ice

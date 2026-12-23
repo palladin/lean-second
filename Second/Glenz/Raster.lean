@@ -1,5 +1,5 @@
 import Second.Glenz.Schedule
-import Second.Video
+import Second.Scanout
 
 namespace Second.Glenz
 
@@ -89,45 +89,49 @@ def raster (shape : Pose) (layout : Layout) (floor colors : Palette) : Edges × 
     the completed page, never the transient picture sent to the display. -/
 structure Display where
   ink : Page := blank
-  crossings : Page := blank
   vram : Page
   colors : Palette
 
-/-- The measured display reads four bands per refresh. Estimate when
-    each write retires from mesh setup, edge sorting, merging the two
-    lists and copying changed bytes. Work units are relative to a band. -/
-def scan (previous : Display) (shape : Pose) (edges : Edges) (colors : Palette)
-    (board : Page) (t : Tick) : Frame × Display := Id.run do
-  let setup := match shape with
-    | .both .. => 36500
-    | _ => 26000
-  let mut elapsed := setup + 45*shape.work
-  let mut ⟨bits,counts⟩ := edges
+/-- Finish the entire span merge, including writes that scanout misses.
+    Each byte is visited once in increasing address order. -/
+def merge (previous : Display) (edges : Edges) (colors : Palette)
+    (board : Page) (t : Tick) : Display := Id.run do
+  let mut bits := edges.toggles
   let mut memory := previous.vram
-  let mut visible := memory
   let n := t.val+1
   let clearing := 765 ≤ n && n < 790
   let first := 320*(150+2*(n-765))
   for hy : y in [:200] do
     have : y < 200 := hy.upper
-    let deadline := 50000 * (y/50+1)
     let mut ink := (0 : UInt8)
     for hx : x in [:320] do
       have : x < 320 := hx.upper
       let i : Fin (320*200) := ⟨320*y+x, by omega⟩
       ink := ink ^^^ bits.get i
       bits := bits.set i.val ink
-      -- Each geometric edge occurs in two triangles.
-      elapsed := elapsed + 7 * ((counts.get i).toNat + (previous.crossings.get i).toNat)
       if clearing && first ≤ i.val && i.val < first+640 then
         memory := memory.set i.val 0
-        visible := visible.set i.val 0
       if ink != previous.ink.get i then
-        elapsed := elapsed + 6
         let paper := if n < 765 || i.val ≥ first+640 then board.get i else 0
-        let byte := ink ||| paper
-        memory := memory.set i.val byte
-        if elapsed ≤ deadline then visible := visible.set i.val byte
-  return (⟨320,200,visible,colors⟩,⟨bits,counts,memory,colors⟩)
+        memory := memory.set i.val (ink ||| paper)
+  return ⟨bits,memory,colors⟩
+
+abbrev Timing := Vector (Scanout.Bands 16000 4) drawTicks
+
+/-- Count changed bytes separately in each 50-line band. The display
+    reads a prefix of each merge. The palette has already latched. -/
+def scan (previous current : Page) (limits : Scanout.Bands 16000 4) : Page := Id.run do
+  let mut visible := current
+  for band in List.finRange 4 do
+    let limit := limits[band].val
+    if limit == 16000 then continue
+    let mut changed := 0
+    for hj : j in [:16000] do
+      have : j < 16000 := hj.upper
+      let i := 16000*band.val+j
+      if previous[i] != current[i] then
+        if changed ≥ limit then visible := visible.set i previous[i] (by omega)
+        changed := changed+1
+  return visible
 
 end Second.Glenz

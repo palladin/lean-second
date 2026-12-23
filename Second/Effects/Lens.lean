@@ -1,4 +1,5 @@
 import ShowAssets
+import Second.Scanout
 import Second.Effects.Zoom
 
 namespace Second.Lens
@@ -30,31 +31,52 @@ private def reveal (page : Page) (t : Nat) : Page := Id.run do
       out := out.set i page[i]
   return out
 
-private def refract (p : Zoom.Portrait) (source : Vector UInt8 65536) (i : Fin 715) : Page := Id.run do
+/-- Align with one byte if needed, visit the words from right to left,
+    then write the trailing byte. Both bytes of a word share one clock. -/
+private def order (head stop k : Nat) (hk : k < count) (fits : stop ≤ count) :
+    Fin count × Fin count :=
+  if h : head ≤ k ∧ k < stop then
+    let lane := (k-head)%2
+    let sample := stop-2-2*((k-head)/2)+lane
+    (⟨sample, by omega⟩,⟨k-lane, by omega⟩)
+  else (⟨k,hk⟩,⟨k,hk⟩)
+
+/-- The segment tail holds a second copy of the last 1,536 visible pixels. -/
+def segment (p : Zoom.Portrait) : Vector UInt8 65536 :=
+  p.page ++ p.page.extract 62464 64000
+
+def paint (p : Zoom.Portrait) (source : Vector UInt8 65536) (i : Fin 715)
+    (writer : Scanout.Writer stores σ) : StateM σ Unit := do
   let x := (p.lensPath.get i).1.toInt - 76
   let y := (p.lensPath.get i).2.toInt - 58
-  let mut out := p.page
-  for h : r in [:116] do
-    let offset := x + (y+r)*320
+  for row in Embedded.lens.rows.toArray do
+    let offset := x + (y+row.y.val)*320
     if offset < 0 || offset > 64000 then continue
     let pos := offset.toNat.toUInt16
-    for sample in Embedded.lens[r] do
-      let dest := (pos + sample.write).toNat
-      if fits : dest < 64000 then
-        let pixel := source.get (pos + sample.read).toFin
-        out := out.set dest (pixel ||| sample.bank) fits
-  return out
+    have := row.fits
+    let head := if h : 0 < row.core then
+        (pos + Embedded.lens.samples[row.start].write).toNat%2
+      else 0
+    let stop := row.core - (row.core-head)%2
+    for hk : k in [:row.count] do
+      let (j,slot) := order head stop k (count := row.count) hk.upper (by omega)
+      let sample := Embedded.lens.samples[row.start+j.val]
+      let pixel := source.get (pos + sample.read).toFin
+      writer.write ⟨row.start+slot.val,by omega⟩ (pos + sample.write).toNat (pixel ||| sample.bank)
+
+private def lens (p : Zoom.Portrait) : Scene 723 :=
+  let source := segment p
+  Scene.stateful p.page fun t page =>
+    if h : t.val < 715 then
+      let i : Fin 715 := ⟨t.val,h⟩
+      let writer := Scanout.scan Embedded.lensScan[i]
+      let (_,pages) := (paint p source i writer).run ⟨page,page⟩
+      (⟨320,200,pages.visible,highlights p.tinted i.val⟩,pages.memory)
+    else (⟨320,200,page,p.tinted⟩,page)
 
 def scene (p : Zoom.Portrait) : Scene 3185 :=
-  let palette := p.tinted
-  -- The segment tail holds a second copy of the last 1,536 visible pixels.
-  let source := p.page ++ p.page.extract 62464 64000
-  let rotation := Zoom.scene p
-  Scene.draw fun t =>
-    if t.val < 462 then ⟨320,200,if t.val < 80 then reveal p.page t.val else p.page,palette⟩
-    else if t.val < 1185 then
-      let i : Fin 715 := ⟨min 714 (t.val - 462),by omega⟩
-      ⟨320,200,refract p source i,highlights palette i.val⟩
-    else rotation.frameAt ⟨t.val-1185, by omega⟩
+  let wipe : Scene 462 := Scene.draw fun t =>
+    ⟨320,200,if t.val < 80 then reveal p.page t.val else p.page,p.tinted⟩
+  (wipe.seq (lens p)).seq (Zoom.scene p)
 
 end Second.Lens
