@@ -16,7 +16,8 @@ concurrency:
 jobs:
   player:
     name: ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    # A rerun can try a different arm64 image if GitHub ran out of hosts.
+    runs-on: ${{ github.run_attempt != '1' && matrix.fallback || matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -25,7 +26,8 @@ jobs:
           - platform: Linux x86-64
             runner: ubuntu-24.04
           - platform: macOS arm64
-            runner: macos-15
+            runner: macos-26
+            fallback: macos-15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,9 +42,12 @@ jobs:
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: |
           brew install pkgconf
           bash tools/build_sdl2_macos.sh
+          echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$GITHUB_WORKSPACE/.lake/sdl2/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Install Lean from lean-toolchain
@@ -69,7 +74,11 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/packages"
           if [[ "$RUNNER_OS" == macOS ]]; then
-            ditto -c -k --keepParent ".lake/build/Second Reality.app" "$RUNNER_TEMP/packages/second-reality-macos-arm64.zip"
+            app=".lake/build/Second Reality.app"
+            lipo -verify_arch arm64 "$app/Contents/MacOS/second"
+            minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
+            test "$minimum" = "$MACOSX_DEPLOYMENT_TARGET"
+            ditto -c -k --keepParent "$app" "$RUNNER_TEMP/packages/second-reality-macos-arm64.zip"
           else
             cp .lake/build/second-reality-*-linux-x86_64.tar.gz "$RUNNER_TEMP/packages/"
           fi
