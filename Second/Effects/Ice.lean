@@ -74,7 +74,7 @@ private inductive Line where
 
 private abbrev Cache := Vector Line 400
 private abbrev Page := Pixels 320 400
-private def blank : Page := .replicate _ 0
+private def blank : Page := .fill 0
 private def empty : Cache := .replicate _ .empty
 
 private def stretch (v : Fin 400) (compression : Int) : Row :=
@@ -116,15 +116,20 @@ private def deform (picture : Logo.Picture) (top bottom : Int) (cache : Cache) :
       keys := keys.set y.val (.cleared key)
   return (pixels, keys)
 
-def hold (picture : Logo.Picture) : Logo.Picture :=
-  ⟨(deform picture 0 400 empty).1, (PanicEnd.colors picture).set 64 .black⟩
+/-- The city inherits the settled page, including its palette. Both
+    the animation and this direct entry point use the same picture. -/
+structure Handoff where
+  private mk ::
+  scene : Scene 785
+  settled : Logo.Picture
 
-def scene (picture : Logo.Picture) : Scene 785 :=
+def prepare (picture : Logo.Picture) : Handoff :=
   let colors := (PanicEnd.colors picture).set 64 .black
-  Scene.stateful empty fun t state =>
+  let scene : Scene 785 := Scene.stateful empty fun t state =>
     let (a,b) := bounds t
     -- The initial drop uses a plain copy. Only the spring uses the scaler.
     let (page,keys) := deform picture a b state
     (⟨320,400,page,colors⟩,if t.val < 87 then empty else keys)
+  ⟨scene,⟨(deform picture 0 400 empty).1,colors⟩⟩
 
 end Second.Ice

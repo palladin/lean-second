@@ -11,9 +11,9 @@ private def decode (l : Layout) (src : ByteArray) : Option (Array (Tap l)) := pa
     let row := (cell - l.water.toNat)/l.window
     let y ← liftM (bounded l.height row)
     let x ← liftM (bounded (l.window+1) (cell-row*l.window))
-    let count ← word src
+    let count ← word
     for _ in [:count] do
-      let i ← liftM (bounded (320*200) (← word src))
+      let i ← liftM (bounded (320*200) (← word))
       result := result.push (⟨y,x,i⟩ : Tap l)
   return result
 
@@ -25,7 +25,7 @@ private def pass (l : Layout) (src : Bytes n)
     On the hill the final column spills over into the next line. -/
 private def ribbon (l : Layout) (src : Bytes (l.width*l.height)) : Strip l :=
   let stride := l.window+1+l.travel
-  Vector.ofFn fun i =>
+  Pixels.ofFn fun i =>
     let x := i.val%stride
     let p := i.val/stride * l.width + min l.last (x-l.margin)
     if h : x ≥ l.margin ∧ p < l.width*l.height then

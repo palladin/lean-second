@@ -74,8 +74,8 @@ def paint (writer : Writer stores σ) (g : Geometry) (t : Fin 1061) (history : H
       stroke writer slot shape (x - eye.1, y - eye.2) ink history[slot]
 
 def scene (geometry : Geometry) (timing : Timing stores 1061) : Scene 1061 :=
-  Scene.stateful (initial, (Vector.replicate _ 0 : Page)) fun t (history,page) =>
-    let (next,pages) := (paint (scan timing[t]) geometry t history).run ⟨page,page⟩
-    (⟨320,200,pages.visible,palette⟩, next, pages.memory)
+  Scene.stateful (initial, (⟨.fill 0⟩ : Memory)) fun t (history,page) =>
+    let (next,pages) := timing[t].run page fun w => paint w geometry t history
+    (⟨320,200,pages.visible.pixels,palette⟩, next, pages.memory)
 
 end Second.Tunnel

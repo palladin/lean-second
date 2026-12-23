@@ -127,7 +127,7 @@ def emit : String :=
   let stops := Emit.column 64001 (runs.map fun r => r.start+r.count)
   let inks := Emit.bytes ⟨runs.map (·.color)⟩
   String.join [
-    s!"private def dots := Vector.zip {Emit.values (dots.map Prod.fst)} (pixels (w := 1) (h := {dots.size}) ({ink}))\n",
+    s!"private def dots := Vector.zip {Emit.values (dots.map Prod.fst)} ({ink}).toVector\n",
     s!"def opening : Alku.Art := ⟨{Emit.pixels opening.sky}, {Emit.palette horizon}, {Emit.rows "dots" opening.ink}⟩\n",
     s!"private def runs := strokes {starts} {stops} ({inks})\n",
     s!"def explosion : Pam.Art := ⟨{Emit.rows "runs" explosion.packets}, {Emit.palette fire}⟩\n",

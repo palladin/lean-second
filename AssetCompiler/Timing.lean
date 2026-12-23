@@ -39,18 +39,14 @@ private def count (limit : Nat) (s : String) : Option (Fin limit) := do
 private def sweep (stores height : Nat) (fields : List String) : Option (Sweep stores height) := do
   let first :: points := fields | none
   let first ← count (stores+1) first
-  let mut lastRow := 0
-  let mut lastCount := first
   let mut samples := #[]
   for point in points do
     let [y,k] := point.splitOn ":" | none
     let row ← count height y
     let done ← count (stores+1) k
-    guard (lastRow < row.val && lastCount ≤ done)
     samples := samples.push (row,done)
-    lastRow := row.val
-    lastCount := done
-  return ⟨first,samples⟩
+  if h : ordered first samples then return ⟨first,samples,h⟩
+  else none
 
 private def parseSweeps (ticks stores : Nat) (s : String) :=
   let parse (row : String) := sweep stores 200 (row.trimAscii.toString.splitOn " ")

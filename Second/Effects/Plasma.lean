@@ -49,7 +49,7 @@ private def field (tables : Tables) (scan : Scan) (tick : Nat) (top : Fin 401)
   let previous := oscillators (tick-1)
   let current := oscillators tick
   let updated := oscillators (tick+1)
-  let mut pixels := Vector.replicate (320*400) (0 : UInt8)
+  let mut pixels : Pixels 320 400 := .fill 0
   for hy : y in [:min 280 (400-top.val)] do
     have : y < min 280 (400-top.val) := hy.upper
     let row : Fin 280 := ⟨y, by omega⟩
@@ -165,7 +165,7 @@ private def fields (tables : Tables) (timing : Timing 2588) : Scene 2588 :=
     ⟨320,400,field tables (timing.scan i) p.clock (p.top pan) pan,palette⟩
 
 def scene (tables : Tables) (timing : Timing 2588) : Scene 4718 :=
-  let white : Scene 77 := .draw fun _ => ⟨320,200,.replicate _ 0,.replicate _ .white⟩
+  let white : Scene 77 := .draw fun _ => ⟨320,200,.fill 0,.replicate _ .white⟩
   let black : Scene 49 := .draw fun _ => .black 320 400
   ((white.seq (fields tables timing)).seq black).seq Cube.scene
 

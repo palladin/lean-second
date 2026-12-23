@@ -11,7 +11,7 @@ def bytes (n : Nat) (s : String) (size : (unpack s).size = n := by native_decide
   ⟨unpack s, size⟩
 
 def pixels (b : Bytes (w * h)) : Pixels w h :=
-  ⟨b.data.data, b.size_eq⟩
+  ⟨b.toVector⟩
 
 /-- A generated column stores one unsigned field per Unicode scalar.
     The compiler reserves the supplementary planes for this purpose.

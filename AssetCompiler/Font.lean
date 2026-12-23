@@ -50,7 +50,7 @@ def line (width height step : Nat) (face : Face w h) (codes : Array UInt8)
   let size := codes.foldl (fun x c => x + (face.glyphs.get c.toFin).width + 2) 0
   guard (size ≤ width && (step == 2 || size < width))
   let mut x := if step == 2 then width/2 - size/2 else (width-1-size)/2
-  let mut out : Pixels width height := .replicate _ 0
+  let mut out : Pixels width height := .fill 0
   for c in codes do
     let glyph := (face.glyphs.get c.toFin)
     if c != 32 then

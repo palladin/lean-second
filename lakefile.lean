@@ -54,6 +54,9 @@ target compiledAssets pkg : FilePath := do
   buildFileAfterDep out compiler fun exe => do
     IO.FS.createDirAll dir
     let contents ← IO.Process.run { cmd := exe.toString }
+    -- Keep the module timestamp stable when a rebuilt compiler emits the same data.
+    if ← out.pathExists then
+      if (← IO.FS.readFile out) == contents then return
     IO.FS.writeFile out contents
 
 lean_lib ShowAssets where

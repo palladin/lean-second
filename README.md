@@ -40,7 +40,9 @@ Run `lake test` for headless checks of all three playback modes.
 
 ## Code and credits
 
-[Scenes](Second/Scene.lean) and [audio scores](Second/Audio/Score.lean) share a typed timeline. The [playback program](Second/Playback.lean) pairs each picture with its exact audio block. [SDL](Second/SDL.lean) and [headless export](Second/Headless.lean) interpret the same pure program.
+Composing [scenes](Second/Scene.lean) builds the [chapter plan](Second/Show.lean) that also sets the [music cues](Second/Soundtrack.lean). For example, the main track starts four ticks into Glenz. Move the cut and the cue moves with it.
+
+The [playback program](Second/Playback.lean) can pair a picture and an audio block only when their ticks agree. [SDL](Second/SDL.lean) and [headless export](Second/Headless.lean) interpret that same pure program. [Interpreters can also run together](Second/Program.lean), so one pass can collect sound and check that seeking reproduces the picture.
 
 Some effects draw while VGA is reading the screen. Lean [models each scanline](Second/Scanout.lean) using [timings measured in DOSBox Staging](tools/calibrate_scanlines.py) 0.83.1 at 15,000 cycles. A row can therefore show part of the previous picture.
 

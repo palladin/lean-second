@@ -11,7 +11,7 @@ private def closing := Data.regions 135424 Media.roll
 private def caption (face : Font.Face 1500 32) (start : Nat) :
     Option (Pixels 320 100) := do
   let text ← gallery.atOffset start 128
-  let mut out : Pixels 320 100 := .replicate _ 0
+  let mut out : Pixels 320 100 := .fill 0
   let mut line := #[]
   let mut top := 8
   for c in text.data do

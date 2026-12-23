@@ -12,7 +12,7 @@ private def decode (layers : Vector ByteArray 4) : Option (Vector (Array Refract
     let mut samples := #[]
     for layer in List.finRange 4 do
       let src := layers[layer]
-      let read (p : Nat) := (Data.word src).run' p
+      let read (p : Nat) := Data.readAt src p Data.word
       let start ← read (4*row.val)
       let count ← read (4*row.val+2)
       if count == 0 || (layer == 0 && count < 4) then continue

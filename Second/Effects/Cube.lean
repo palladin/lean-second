@@ -8,7 +8,29 @@ namespace Second.Cube
 
 open Geometry
 
-private def sine (i : Int) := Embedded.angles[(i%8192).toNat]'(by omega) |>.toInt
+/-- The spline uses 8192 steps per turn, independently of the Q10
+    oscillator used by the texture. -/
+private structure Angle13 where
+  phase : Fin 8192
+
+private def angle (steps : Int) : Angle13 := ⟨⟨(steps%8192).toNat,by omega⟩⟩
+private def Angle13.sin (a : Angle13) := Embedded.angles[a.phase].toInt
+private def Angle13.cos (a : Angle13) := Embedded.angles[a.phase + 2048].toInt
+
+private structure Rotation where
+  x : Angle13
+  y : Angle13
+  z : Angle13
+
+private structure Light where
+  latitude : Angle13
+  longitude : Angle13
+
+private structure Camera where
+  translation : Vec .camera
+  rotation : Rotation
+  light : Light
+
 /-- The texture oscillator has 512 steps and a peak of 127. Its signed
     samples are quantized independently of the Q15 camera angles. -/
 private def wave := Trig.sineTable 127 0
@@ -58,48 +80,63 @@ private def product (value coefficient : Int) :=
 
 /-- Four neighboring knots supply the translation, orientation and
     direction of the moving light. Each coefficient has 15 fraction bits. -/
-private def camera (time : Fin 2001) : Vector Int 8 :=
+private def camera (time : Fin 2001) : Camera :=
   let pos := 1024+4*time.val
-  Vector.ofFn fun axis =>
+  let knot (axis : Fin 8) : Int :=
     let weighted (i : Fin 4) :=
       let k := 8*(pos/256+3-i.val)+axis.val
       product Embedded.knots[k].toInt Embedded.spline[pos%256+256*i.val].toInt
     ((weighted 0 + weighted 1 + weighted 2 + weighted 3).down 0).whole
 
-private def orientation (sine : Int → Int) (p : Vector Int 8) : Matrix .model .camera 15 :=
-  let sx := sine p[3]
-  let sy := sine p[4]
-  let sz := sine p[5]
-  let cx := sine (p[3]+2048)
-  let cy := sine (p[4]+2048)
-  let cz := sine (p[5]+2048)
+  ⟨xyz (knot 0) (knot 1) (knot 2),
+   ⟨angle (knot 3),angle (knot 4),angle (knot 5)⟩,
+   ⟨angle (knot 6),angle (knot 7)⟩⟩
+
+private def orientation (p : Rotation) : Matrix .model .camera 15 :=
+  let sx := p.x.sin
+  let sy := p.y.sin
+  let sz := p.z.sin
+  let cx := p.x.cos
+  let cy := p.y.cos
+  let cz := p.z.cos
   let rounded (a : Int) := (a + 16384)/32768
   let q (a : Int) := weight15 (short (a/32768))
   ⟨#v[q (cy*cz),q (cy*sz),weight15 (-sy)],
    #v[q (rounded (sx*cz)*sy-cx*sz),q (rounded (sx*sy)*sz+cx*cz),q (cy*sx)],
    #v[q (rounded (cx*cz)*sy+sx*sz),q (rounded (cx*sy)*sz-sx*cz),q (cy*cx)]⟩
 
-private def lighting (p : Vector Int 8) : Vec .camera :=
-  let latitude := sine p[6]/256
+private def lighting (p : Light) : Vec .camera :=
+  let latitude := p.latitude.sin/256
   let axis (v : Int) := short (latitude*(v/256))/128
-  xyz (axis (sine p[7])) (sine (p[6]+2048)/256) (axis (sine (p[7]+2048)))
+  xyz (axis p.longitude.sin) (p.latitude.cos/256) (axis p.longitude.cos)
 
 private structure Corner where
   point : Vec .camera
   x : Int
   y : Int
 
-private def transform (p : Vector Int 8) (pan : Display.Pan) : Vector Corner 8 :=
-  let m := orientation sine p
+/-- Camera space in signed Q4 words, before the perspective divide. -/
+private structure Position where
+  x : Int
+  y : Int
+  z : Int
+
+private def transform (p : Camera) : Vector Position 8 :=
+  let m := orientation p.rotation
   vertices.map fun v =>
-    let fine (r : Row 15) (i : Fin 8) :=
+    let fine (r : Row 15) (shift : Coord) :=
       let rotated := v.x.scale r[0] + v.y.scale r[1] + v.z.scale r[2]
       let fine := rotated.scale (Fixed.ofWhole (u := .scalar) 16)
-      short ((fine.down 0).whole + 16*p[i])
-    let x := fine m.x 0
-    let y := fine m.y 1
-    let z := fine m.z 2
-    ⟨xyz (x/16) (y/16) (z/16), 320+pan.offset.val+(256*x).tdiv z,66+(142*y).tdiv z⟩
+      short ((fine.down 0).whole + 16*shift.whole)
+    ⟨fine m.x p.translation.x, fine m.y p.translation.y, fine m.z p.translation.z⟩
+
+private theorem positiveDepth : ∀ t : Fin 2000,
+    let points := transform (camera t.succ)
+    ∀ i : Fin 8, 0 < points[i].z := by native_decide
+
+private def project (pan : Display.Pan) (v : {p : Position // 0 < p.z}) : Corner :=
+  let ⟨x,y,z⟩ := v.val
+  ⟨xyz (x/16) (y/16) (z/16), 320+pan.offset.val+(256*x).tdiv z,66+(142*y).tdiv z⟩
 
 private def minus (a b : Vec .camera) : Vec .camera := ⟨a.x-b.x,a.y-b.y,a.z-b.z⟩
 
@@ -231,8 +268,10 @@ private structure Visible where
 
 private def visible (t : Fin 2000) : Array Visible := Id.run do
   let pose := camera t.succ
-  let light := lighting pose
-  let vs := transform pose (.alternating t.succ.val)
+  let light := lighting pose.light
+  let points := transform pose
+  let pan := Display.Pan.alternating t.succ.val
+  let vs := Vector.ofFn fun i : Fin 8 => project pan ⟨points[i],positiveDepth t i⟩
   let mut result := #[]
   for face in faces.toArray do
     let p := face.ids.map (vs.get ·)
@@ -263,7 +302,7 @@ private def spin (t : Fin 2000) (state : State) : Frame × State := Id.run do
   let pan := Display.Pan.alternating t.succ.val
   let phase := Fin.ofNat 64 (t.succ.val+1)
   let draw := visible t
-  let mut page : Page := .replicate _ 0
+  let mut page : Page := .fill 0
   let mut levels := state.levels
   let mut colors := state.last.palette
   for h : i in [:draw.size] do
@@ -274,7 +313,7 @@ private def spin (t : Fin 2000) (state : State) : Frame × State := Id.run do
       colors := illuminate colors face.band face.shade
     page := raster page face.corners face.band phase
   -- A tripled source row is clipped at scanline 400.
-  let pixels : Pixels 320 400 := Vector.ofFn fun i =>
+  let pixels : Pixels 320 400 := Pixels.ofFn fun i =>
     page[640*(i.val/960) + 160 + pan.offset.val + i.val%320]
   let frame : Frame := ⟨320,400,pixels,colors⟩
   return (frame,⟨levels,frame⟩)

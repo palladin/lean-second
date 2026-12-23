@@ -37,48 +37,72 @@ end Bytes
     Only a successful parse can be embedded in a scene. -/
 namespace Data
 
-abbrev Read := StateT Nat Option
+/-- The input is fixed for the entire parse. The extra cursor position
+    is EOF, including for an empty source. -/
+structure Read (size : Nat) (α : Type) where
+  private mk ::
+  private reader : ReaderT (Bytes size) (StateT (Fin (size+1)) Option) α
 
-def take (src : ByteArray) (n : Nat) : Read (Bytes n) := do
-  let i ← get
-  if fits : i + n ≤ src.size then
-    set (i+n)
-    return (⟨src,rfl⟩ : Bytes src.size).slice i n fits
-  else failure
+-- Expose composition and failure. Only the primitives below can
+-- supply the input or move the cursor.
+instance : Monad (Read size) where
+  pure a := ⟨pure a⟩
+  bind a f := ⟨a.reader >>= fun x => (f x).reader⟩
 
-def byte (src : ByteArray) : Read Nat := do
-  let i ← get
-  let b ← liftM src[i]?
-  set (i+1)
-  return b.toNat
+instance : Alternative (Read size) where
+  failure := ⟨failure⟩
+  orElse a b := ⟨a.reader <|> (b ()).reader⟩
 
-def word (src : ByteArray) : Read Nat := do
-  let lo ← byte src
-  return lo + 256*(← byte src)
+instance : MonadLift Option (Read size) where
+  monadLift x := ⟨liftM x⟩
 
-def long (src : ByteArray) : Read Nat := do
-  let lo ← word src
-  return lo + 65536*(← word src)
+def position : Read size Nat := ⟨do return (← get).val⟩
+
+def take (n : Nat) : Read size (Bytes n) := ⟨do
+  let i := (← get).val
+  if fits : i + n ≤ size then
+    set (⟨i+n, by omega⟩ : Fin (size+1))
+    return (← read).slice i n fits
+  else failure⟩
+
+def byte : Read size Nat := ⟨do
+  let i := (← get).val
+  if fits : i < size then
+    set (⟨i+1, by omega⟩ : Fin (size+1))
+    return ((← read).get ⟨i,fits⟩).toNat
+  else failure⟩
+
+def word : Read size Nat := do
+  let lo ← byte
+  return lo + 256*(← byte)
+
+def long : Read size Nat := do
+  let lo ← word
+  return lo + 65536*(← word)
 
 def bounded (n k : Nat) : Option (Fin n) :=
   if h : k < n then some ⟨k,h⟩ else none
 
-def parse (src : ByteArray) (action : Read α) : Option α := do
-  let (result, stop) ← action.run 0
-  guard (stop == src.size)
+def readAt (src : ByteArray) (start : Nat) (action : Read src.size α) : Option α := do
+  if h : start ≤ src.size then (action.reader.run ⟨src,rfl⟩).run' ⟨start,by omega⟩
+  else none
+
+def parse (src : ByteArray) (action : Read src.size α) : Option α := do
+  let (result, stop) ← (action.reader.run ⟨src,rfl⟩).run 0
+  guard (stop.val == src.size)
   return result
 
 /-- Reassemble sparse data sections at their original offsets. -/
 private def expand (n : Nat) (src : ByteArray) : Option (Bytes n) := parse src do
-  guard ((← take src 8).data == "SRDATA01".toUTF8 && (← long src) == n)
-  discard <| take src (4*(← long src))
-  let count ← long src
+  guard ((← take 8).data == "SRDATA01".toUTF8 && (← long) == n)
+  discard <| take (4*(← long))
+  let count ← long
   let mut out := ByteArray.mk (Array.replicate n 0)
   for _ in [:count] do
-    let pos ← long src
-    let size ← long src
+    let pos ← long
+    let size ← long
     guard (pos + size ≤ n)
-    let block ← take src size
+    let block ← take size
     out := block.data.copySlice 0 out pos size
   if h : out.size = n then return ⟨out,h⟩
   else failure

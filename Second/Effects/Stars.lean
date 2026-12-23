@@ -4,7 +4,7 @@ import Second.Scene
 namespace Second.Stars
 
 private abbrev Page := Pixels 320 100
-private def blank : Page := .replicate _ 0
+private def blank : Page := .fill 0
 
 private abbrev Coordinate := BoundedFixed .world 0 (-512) 511
 private abbrev Scale := BoundedFixed .scalar 14 0 31457
@@ -101,7 +101,7 @@ private def colors (tick : Nat) : Palette :=
     else if h : i.val < 8 then base[i.val] else .black
 
 private def display (s : State) (tick : Nat) : Pixels 320 400 := Id.run do
-  let mut page : Pixels 320 400 := .replicate _ 0
+  let mut page : Pixels 320 400 := .fill 0
   if tick == 0 then return page
   let top := s.pages[(100+tick)%64]
   let bottom := s.pages[(132+tick)%64]

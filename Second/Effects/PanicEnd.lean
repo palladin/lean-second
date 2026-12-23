@@ -28,7 +28,7 @@ private def shake (t : Nat) : Int := Id.run do
 
 private def pan (pic : Logo.Picture) (dx : Int) : Pixels 320 400 :=
   if dx == 0 then pic.pixels else
-  Vector.ofFn fun i =>
+  Pixels.ofFn fun i =>
     let x := (i.val%320 : Nat) + dx
     if h : 0 ≤ x ∧ x < 320 then pic.pixels[320*(i.val/320)+x.toNat] else 0
 
@@ -48,7 +48,7 @@ def entrance (pic : Logo.Picture) (age : Fin 599) : Frame :=
 
 -- The original occupies the right half of memory. The left contains
 -- every fourth row, centered around the middle scanline.
-private def prepare (picture : Logo.Picture) : Memory := Vector.ofFn fun i =>
+private def prepare (picture : Logo.Picture) : Memory := Pixels.ofFn fun i =>
   let x := i.val%640
   let y := i.val/640
   if h : x ≥ 320 then picture.pixels.atXY ⟨x-320,by omega⟩ ⟨y,by omega⟩
@@ -85,7 +85,7 @@ private def squeeze (mem : Memory) (height : Fin 33) : Memory := Id.run do
   return out
 
 private def display (mem : Memory) (palette : Palette) : Frame :=
-  let page : Pixels 320 200 := Vector.ofFn fun i =>
+  let page : Pixels 320 200 := Pixels.ofFn fun i =>
     mem[1280*(i.val/320)+i.val%320]
   ⟨320,200,page,palette⟩
 
@@ -97,7 +97,7 @@ private def pulse : Vector (Fin 64) 40 := #v[
 
 private def point (colors : Palette) (age : Fin 60) : Frame :=
   let light := pulse[age.val % 40]
-  let page : Pixels 320 200 := .replicate _ 0
+  let page : Pixels 320 200 := .fill 0
   ⟨320,200,page.set 32160 1,colors.set 1 (.gray light)⟩
 
 private def fade (pal : Palette) (amount : Fin 64) :=
@@ -138,6 +138,6 @@ def scene (pic : Logo.BankedPicture) : Scene 440 :=
     |>.seq (.hold 1 (dot 0))
     |>.seq (.draw dot)
     |>.seq (.hold 317 (dot 59))
-    |>.seq (.hold 2 ⟨320,200,.replicate _ 0,Display.mode13⟩)
+    |>.seq (.hold 2 ⟨320,200,.fill 0,Display.mode13⟩)
 
 end Second.PanicEnd

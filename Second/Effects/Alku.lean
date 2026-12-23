@@ -13,7 +13,7 @@ private def pan (t : Nat) : Fin 321 := ⟨min 320 ((t-panStart)/9), by omega⟩
 
 private def skyPage (sky : Landscape) (t : Nat) : Screen := Id.run do
   let offset := (pan t).val
-  let mut out := Vector.replicate (320*400) (0 : UInt8)
+  let mut out : Screen := .fill 0
   for hy : y in [:150] do
     have : y < 150 := hy.upper
     for hx : x in [:320] do

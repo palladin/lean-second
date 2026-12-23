@@ -12,7 +12,7 @@ private def slide (card : Card) (distance : Int) : Frame := Id.run do
   let x := left.toNat
   let skip := (-left).toNat
   let top := min 200 (100+(distance.natAbs/128+1)/2)
-  let mut out : Pixels 320 200 := .replicate _ 0
+  let mut out : Pixels 320 200 := .fill 0
   for hy : y in [:100] do
     have : y < 100 := hy.upper
     for hj : j in [:min (160-skip) (320-x)] do
@@ -48,7 +48,7 @@ private def gray : Palette := Vector.ofFn fun i =>
   if i.val < 16 then .gray (Color.dac (20*min 3 i.val)) else .black
 
 private def cursor : Frame :=
-  let p : Pixels 640 400 := Vector.ofFn fun i =>
+  let p : Pixels 640 400 := Pixels.ofFn fun i =>
     if 13 ≤ i.val/640 && i.val/640 < 15 && i.val%640 < 8 then 7 else 0
   ⟨640,400,p,.set (.replicate _ .black) 7 (.gray 42)⟩
 
@@ -56,16 +56,16 @@ private def viewport (row : Fin (11881-400+1)) : Frame :=
   let offset := 640*row.val
   let window := lines.toArray.extract offset (offset+640*400)
   have size : window.size = 640*400 := by
-    simp only [window, Array.size_extract, Vector.size_toArray]
+    simp only [window, Array.size_extract, Pixels.toArray, Vector.size_toArray]
     omega
-  ⟨640,400,⟨window,size⟩,gray⟩
+  ⟨640,400,⟨⟨window,size⟩⟩,gray⟩
 
 /-- The first row is written at address zero before entering at the
     bottom. Each row then lasts two ticks. The text cursor blinks once. -/
 def roll : Scene 23050 :=
-  let first : Pixels 640 400 := Vector.ofFn fun i =>
+  let first : Pixels 640 400 := Pixels.ofFn fun i =>
     if i.val < 640 then lines[399*640+i.val] else 0
-  let moving : Scene ((11881-400+1)*2) := Scene.draw fun t => viewport ⟨t.val/2, by omega⟩
+  let moving := (Scene.draw viewport).cadence 2
   let blank := Frame.black 640 400
   Scene.hold 2 (.black 320 200)
     |>.seq (.hold 1 ⟨640,400,first,gray⟩)

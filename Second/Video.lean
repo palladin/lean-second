@@ -1,4 +1,5 @@
 import Second.Fixed
+import Second.Bytes
 
 namespace Second
 
@@ -38,7 +39,11 @@ def bytes (c : Color) : UInt8 × UInt8 × UInt8 := (expand c.r, expand c.g, expa
 end Color
 
 abbrev Palette := Vector Color 256
-abbrev Pixels (width height : Nat) := Vector UInt8 (width * height)
+
+/-- Row stride is part of the type, even for equal-sized allocations. -/
+structure Pixels (width height : Nat) where
+  data : Vector UInt8 (width * height)
+  deriving BEq
 
 /-- A scanline edge interpolates position and colour independently. -/
 structure Edge where
@@ -54,6 +59,23 @@ def Edge.advance (e : Edge)
   { e with x := e.x.addExact e.dx hx, color := e.color.addExact e.dc hc }
 
 namespace Pixels
+
+@[inline] def fill (ink : UInt8) : Pixels w h := ⟨.replicate _ ink⟩
+@[inline] def ofFn (f : Fin (w*h) → UInt8) : Pixels w h := ⟨Vector.ofFn f⟩
+@[inline] def toArray (p : Pixels w h) := p.data.toArray
+@[inline] def get (p : Pixels w h) (i : Fin (w*h)) := p.data.get i
+@[inline] def set (p : Pixels w h) (i : Nat) (v : UInt8) (fits : i < w*h := by get_elem_tactic) :
+    Pixels w h := ⟨p.data.set i v fits⟩
+@[inline] def map (p : Pixels w h) (f : UInt8 → UInt8) : Pixels w h := ⟨p.data.map f⟩
+@[inline] def mapIdx (p : Pixels w h) (f : Nat → UInt8 → UInt8) : Pixels w h :=
+  ⟨p.data.mapIdx f⟩
+
+instance : GetElem (Pixels w h) Nat UInt8 (fun _ i => i < w*h) where
+  getElem p i fits := p.data[i]'fits
+
+/-- Only an explicit change of stride reinterprets the same storage. -/
+def reshape (p : Pixels w h) (width height : Nat) (same : w*h = width*height := by decide) :
+    Pixels width height := ⟨same ▸ p.data⟩
 
 @[inline] def index (x : Fin w) (y : Fin h) : Fin (w*h) :=
   ⟨y.val * w + x.val, by
@@ -83,16 +105,22 @@ structure Frame where
 def Frame.tint (frame : Frame) (f : Color → Color) : Frame :=
   { frame with palette := frame.palette.map f }
 
-def Frame.rgb (frame : Frame) : ByteArray := Id.run do
+def Frame.rgb (frame : Frame) : Bytes (frame.width * frame.height * 3) :=
   let table := frame.palette.map Color.bytes
-  let mut rgb := ByteArray.emptyWithCapacity (3 * frame.pixels.size)
-  for pixel in frame.pixels.toArray do
-    let (r, g, b) := table.get pixel.toFin
-    rgb := ((rgb.push r).push g).push b
-  return rgb
+  let size := frame.width * frame.height
+  let rec loop (i : Nat) (fits : i ≤ size) (buf : Bytes (i*3)) : Bytes (size*3) :=
+    if more : i < size then
+      let (r,g,b) := table.get (frame.pixels.get ⟨i,more⟩).toFin
+      loop (i+1) more ⟨((buf.data.push r).push g).push b, by
+        simp only [ByteArray.size_push,buf.size_eq]; omega⟩
+    else by
+      have eq : i = size := by omega
+      exact eq ▸ buf
+  termination_by frame.width * frame.height - i
+  loop 0 (Nat.zero_le _) ⟨ByteArray.emptyWithCapacity (size*3),rfl⟩
 
 def Color.dac (n : Nat) : Fin 64 := ⟨min n 63, by omega⟩
 
-def Frame.black (w h : Nat) : Frame := ⟨w,h,.replicate _ 0,.replicate _ .black⟩
+def Frame.black (w h : Nat) : Frame := ⟨w,h,.fill 0,.replicate _ .black⟩
 
 end Second

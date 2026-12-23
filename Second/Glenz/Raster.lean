@@ -4,7 +4,7 @@ import Second.Scanout
 namespace Second.Glenz
 
 abbrev Page := Pixels 320 200
-def blank : Page := .replicate _ 0
+def blank : Page := .fill 0
 
 /-- Two shared edges can cancel all their color bits and still cost
     time to process. Keep the two quantities in separate planes. -/
@@ -76,11 +76,11 @@ private def ruby (mesh : Surface) (edges : Edges) : Edges := Id.run do
     out := out.triangle t ink
   return out
 
-def raster (shape : Pose) (layout : Layout) (floor colors : Palette) : Edges × Palette :=
+def raster (shape : Pose) (banks : Assignment shape) (floor colors : Palette) : Edges × Palette :=
   match shape with
-  | .glass mesh => glass mesh layout false floor colors
+  | .glass mesh => glass mesh banks.layout false floor colors
   | .both inner shell bright =>
-    let (edges,palette) := glass inner layout bright floor colors
+    let (edges,palette) := glass inner banks.layout bright floor colors
     (ruby shell edges,palette)
   | .shell mesh => (ruby mesh {},colors)
 
@@ -89,7 +89,7 @@ def raster (shape : Pose) (layout : Layout) (floor colors : Palette) : Edges × 
     the completed page, never the transient picture sent to the display. -/
 structure Display where
   ink : Page := blank
-  vram : Page
+  vram : Scanout.Memory
   colors : Palette
 
 /-- Finish the entire span merge, including writes that scanout misses.
@@ -97,7 +97,7 @@ structure Display where
 def merge (previous : Display) (edges : Edges) (colors : Palette)
     (board : Page) (t : Tick) : Display := Id.run do
   let mut bits := edges.toggles
-  let mut memory := previous.vram
+  let mut memory := previous.vram.pixels
   let n := t.val+1
   let clearing := 765 ≤ n && n < 790
   let first := 320*(150+2*(n-765))
@@ -114,24 +114,24 @@ def merge (previous : Display) (edges : Edges) (colors : Palette)
       if ink != previous.ink.get i then
         let paper := if n < 765 || i.val ≥ first+640 then board.get i else 0
         memory := memory.set i.val (ink ||| paper)
-  return ⟨bits,memory,colors⟩
+  return ⟨bits,⟨memory⟩,colors⟩
 
 /-- Span merging visits addresses in increasing order. The first
     unfinished address on each line separates new pixels from old ones. -/
 abbrev Timing := Scanout.Timing 64000 drawTicks
 
-def scan (previous current : Page) (sweep : Scanout.Sweep 64000) : Page := Id.run do
+def scan (previous current : Scanout.Memory) (sweep : Scanout.Sweep 64000) : Scanout.Visible := Id.run do
   if sweep.samples.isEmpty then
-    if sweep.first.val == 64000 then return current
-    if sweep.first.val == 0 then return previous
+    if sweep.first.val == 64000 then return ⟨current.pixels⟩
+    if sweep.first.val == 0 then return ⟨previous.pixels⟩
   let limits := sweep.lines
-  let mut visible := current
+  let mut visible := current.pixels
   for hy : y in [:200] do
     let start := max (320*y) limits[y].val
     for hx : i in [start:320*(y+1)] do
       have : y < 200 := hy.upper
       have : i < 320*(y+1) := hx.upper
-      visible := visible.set i previous[i] (by omega)
-  return visible
+      visible := visible.set i previous.pixels[i] (by omega)
+  return ⟨visible⟩
 
 end Second.Glenz

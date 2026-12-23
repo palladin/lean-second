@@ -39,6 +39,15 @@ def finish (score : Score a (last+1)) (played : Fin ((samplesIn ⟨last⟩).val+
         (⟨tail⟩, next)
       else (block,next) }
 
+/-- An absolute stop must lie inside the last block. Checking both
+    bounds avoids clamping an early timestamp to zero played pairs. -/
+def finishAt (score : Score a (last+1)) (stop : Instant .output)
+    (inside : (sampleAt ⟨last⟩).val ≤ stop.val ∧ stop.val ≤ (sampleAt ⟨last+1⟩).val :=
+      by decide +kernel) : Score a (last+1) :=
+  score.finish ⟨(stop.since (sampleAt ⟨last⟩)).val, by
+    simp only [samplesIn, samplesBetween, Instant.next, Instant.since]
+    omega⟩
+
 /-- A cut can only occur at a shared endpoint. Enter the new module using
     the same initialization as a direct seek to the cut. -/
 def seq (x : Score a b) (y : Score b c) : Score a c where

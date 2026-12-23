@@ -10,7 +10,7 @@ open Second Second.Techno
 /-- Each EGA scanline holds the bitplanes side by side. The two maps
     share a center, so reflecting a quadrant completes both circles. -/
 def maps (rings : Bytes 24000) (mask : Bytes 8000) : Map × Map := Id.run do
-  let mut base := Vector.replicate (640*400) (0 : UInt8)
+  let mut base : Map := .fill 0
   let mut overlay := base
   for h : i in [:640*400] do
     let x := min (i%640) (639-i%640)
@@ -22,7 +22,7 @@ def maps (rings : Bytes 24000) (mask : Bytes 8000) : Map × Map := Id.run do
     overlay := overlay.set i (top <<< 3)
   return (base, overlay)
 
-private def strip : Pixels 320 200 := Vector.ofFn fun i =>
+private def strip : Pixels 320 200 := Pixels.ofFn fun i =>
   let pos := 64 + 80*(i.val/320) + (i.val%320)/8
   let bit (layer : Fin 2) :=
     let byte := Media.starText.get ⟨pos+40*layer.val,by omega⟩

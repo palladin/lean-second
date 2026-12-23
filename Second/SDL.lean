@@ -10,11 +10,12 @@ namespace Second.SDL
 
 /-- An interrupted presentation returns no completion state. -/
 private def live (mute : Bool) : Interpreter (OptionT IO) (Progress first) where
-  present clock frame audio := OptionT.mk do
+  present clock picture audio := OptionT.mk do
+    let frame := picture.image
     let next := clock.advance audio
     let pcm := if mute then ByteArray.empty else pcmBytes audio
     let accepted ← present clock.samples.val.toUInt64 next.samples.val.toUInt64
-      frame.width.toUInt32 frame.height.toUInt32 frame.rgb pcm
+      frame.width.toUInt32 frame.height.toUInt32 frame.rgb.data pcm
     return if accepted then some next else none
 
 def run (mute fullscreen : Bool) (program : Program Unit first stop) :

@@ -64,22 +64,22 @@ private def waterFade (pixels : Page) (prior colors : Palette) (clock : Sweep 25
   for k in older, slot in free do
     aliases := aliases.set k.val slot
     palette := palette.set slot.val prior[k]
-  let image := Vector.ofFn fun i : Address =>
+  let image : Page := Pixels.ofFn fun i : Address =>
     let k := pixels[i].toFin
     if k.val < limits[row i].val then pixels[i] else aliases[k].val.toUInt8
   return ⟨320,200,image,palette⟩
 
 private def project (l : Layout) (art : Art l)
     (timing : Timing l.stores l.draws) : Scene l.ticks :=
-  Scene.stateful art.back fun t page =>
+  Scene.stateful (⟨art.back⟩ : Memory) fun t page =>
     let pages : Pages := if h : l.start ≤ t.val ∧ t.val-l.start < l.draws then
         let draw : Fin l.draws := ⟨t.val-l.start,h.2⟩
-        ((paint art draw (scan timing[draw])).run ⟨page,page⟩).2
-      else ⟨page,page⟩
+        (timing[draw].run page (paint art draw)).2
+      else page.latched
     let image := if !l.water && t.val == 2009 then
         -- The new mode clears video memory after scanline 67.
-        pages.visible.extract 0 (68*320) ++ Vector.replicate (132*320) (0 : UInt8)
-      else pages.visible
+        ⟨pages.visible.pixels.data.extract 0 (68*320) ++ Vector.replicate (132*320) (0 : UInt8)⟩
+      else pages.visible.pixels
     let colors := shade l.water t.val art.colors
     let frame := if h : l.water ∧ 2006 ≤ t.val ∧ t.val < 2071 then
         let tick : Fin 65 := ⟨t.val-2006,by omega⟩

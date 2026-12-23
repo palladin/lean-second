@@ -1,5 +1,6 @@
 import ShowAssets
-import Second.Audio.Score
+import Second.Playback
+import Second.Show
 
 namespace Second.Soundtrack
 
@@ -23,20 +24,27 @@ def barPeriod : Period .source := DMA.pairPeriod (mainTrack.dmaBytes 24)
     in the retail run. Every cue uses this same absolute sample clock. -/
 private def position (t : Instant .video) := DMA.outputAt DMA.firstScan + samplesBetween 0 t
 
-def full : Score 0 69005 :=
-  let first := Score.cue 0 7648 intro (position 0)
-  let main := Score.cue 7652 33653 mainTrack (position 7652)
-  -- The last ramp starts at 127/128 and drops two units per scan.
+/-- The first restart begins at the Glenz cut. The second begins six
+    refreshes into the flight. Both leave four silent refreshes. -/
+def full : Soundtrack Visuals.fullPlan :=
+  let plan := Visuals.fullPlan
+  let pause := (plan.cue .glenz).val
+  let resumeAt := (plan.cue .glenz 4).val
+  let restart := (plan.cue .u2e 6).val
+  let repriseAt := (plan.cue .u2e 10).val
+  let first := Score.cue 0 pause intro (position 0)
+  let main := Score.cue resumeAt restart mainTrack (position ⟨resumeAt⟩)
   -- The final quiet interval starts 43,408,072 capture pairs after
-  -- the first scan, inside the output block for refresh 68,986.
-  let fade (t : Fin 68987) : Fade := .ofScaled (128 - (2*(t.val-68927) - 1) : Nat)
-  let last := Score.cue 33657 68987 reprise (position 33657) (gain := fade)
+  -- the first scan, inside the last audible output block.
+  let finalTick := (plan.cue .endscrl 23031).val
+  let fade (t : Fin (finalTick+1)) : Fade :=
+    .ofScaled (128 - (2*(t.val-(finalTick-59)) - 1) : Nat)
+  let last := Score.cue repriseAt (finalTick+1) reprise (position ⟨repriseAt⟩) (gain := fade)
   let endPair : Instant .output := ⟨43408072 * sampleRate / 44100⟩
-  let played := endPair.since (sampleAt 68986)
-  first.seq (.rest 7648 7652)
+  ⟨first.seq (.rest pause resumeAt)
     |>.seq main
-    |>.seq (.rest 33653 33657)
-    |>.seq (last.finish ⟨played.val, by unfold played endPair; decide⟩)
-    |>.seq (.rest 68987 69005)
+    |>.seq (.rest restart repriseAt)
+    |>.seq (last.finishAt endPair)
+    |>.seq (.rest (finalTick+1) _)⟩
 
 end Second.Soundtrack

@@ -39,7 +39,7 @@ private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
   let x₁ := 96 + (origin a).val
   let y₁ := 36 + (origin (a+256)).val
   let y₂ := 36 + (origin (b+256)).val
-  let mut pixels := Vector.replicate (320*200) (0 : UInt8)
+  let mut pixels : Pixels 320 200 := .fill 0
   for hy : y in [:200] do
     have : y < 200 := hy.upper
     let u := (ripple n y).val
@@ -70,14 +70,14 @@ private def flashPage (base overlay : Map) : Pixels 320 200 := Id.run do
         have : i < min 320 (first+352-x) := hi.upper
         let addr := src+x+i-left
         line := line.set i (base[640*y+x+i] ||| overlay[addr]) (by omega)
-  return pixels.extract 320 64000 ++ line
+  return ⟨pixels.data.extract 320 64000 ++ line⟩
 
 private def rings (maps : Maps) : Scene 1261 :=
   let ⟨base, overlay⟩ := maps
   let last := flashPage base overlay
-  let center : Pixels 320 200 := Vector.ofFn fun i =>
+  let center : Pixels 320 200 := Pixels.ofFn fun i =>
     base.get ⟨640*(100+i.val/320) + 160 + i.val%320, by omega⟩
-  let first : Pixels 320 200 := Vector.ofFn fun i =>
+  let first : Pixels 320 200 := Pixels.ofFn fun i =>
     if i.val/320 < 100 && i.val%320 < 192 then
       center[i] ||| overlay[640*(100+i.val/320) + 153 + i.val%320]
     else center[i]

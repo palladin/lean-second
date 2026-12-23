@@ -1,4 +1,4 @@
-import Second.Scene
+import Second.Effects.Alku
 import Second.Display
 import Second.Flight.Schedule
 import Second.Flight.Render
@@ -22,11 +22,11 @@ private def firstPage (old : Pixels 320 400) (linear : Page) : Page :=
 /-- The final clear runs in plane order. The last plane survives until
     the next refresh. -/
 private def clear (pad ship : Page) : Page :=
-  Vector.ofFn fun i => if i.val%4 == 3 then ship[i] else pad[i]
+  Pixels.ofFn fun i => if i.val%4 == 3 then ship[i] else pad[i]
 
 /-- At the order 11 cue the writer starts sixteen refreshes before scanout.
     The final refresh clears the moving layer for PAM. -/
-def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
+private def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
     (costs : Vector (Duration .video) 114) (horizon : Pixels 320 400) : Scene 1555 :=
   let landscape := Vector.ofFn fun i : Fin 256 => colors[192 + i.val%64]
   let switching := transfer horizon pad
@@ -34,18 +34,32 @@ def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
   let first := firstPage horizon linear
   let still : Frame := ⟨320, 200, pad, colors⟩
   let schedule := Schedule.scanout 505 16 .pad (Schedule.landing costs)
-  Scene.draw fun t =>
-    if t.val < 70 then ⟨320,400,horizon,landscape⟩
-    else if t.val == 70 then ⟨320,400,switching,landscape⟩
-    else if t.val < 74 then ⟨320,200,linear,landscape⟩
-    else if t.val < 77 then ⟨320,200,first,landscape⟩
-    else if t.val < 1049 then ⟨320,200,linear,if t.val < 1032 then landscape else colors⟩
-    else if h : t.val < 1554 then
-      match schedule.get ⟨t.val-1049, by omega⟩ with
-      | .pad => still
-      | .pose i =>
-        let ship := render hangar pad i
-        ⟨320, 200, if t.val == 1553 then clear pad ship else ship, colors⟩
-    else still
+  let descent : Scene 505 := Scene.draw fun t =>
+    match schedule.get t with
+    | .pad => still
+    | .pose i =>
+      let ship := render hangar pad i
+      ⟨320,200,if t.val == 504 then clear pad ship else ship,colors⟩
+  Scene.hold 70 ⟨320,400,horizon,landscape⟩
+    |>.seq (.hold 1 ⟨320,400,switching,landscape⟩)
+    |>.seq (.hold 3 ⟨320,200,linear,landscape⟩)
+    |>.seq (.hold 3 ⟨320,200,first,landscape⟩)
+    |>.seq (.hold 955 ⟨320,200,linear,landscape⟩)
+    |>.seq (.hold 17 ⟨320,200,linear,colors⟩)
+    |>.seq descent
+    |>.seq (.hold 1 still)
+
+/-- The landing starts on ALKU's final horizon and leaves its own pad
+    latched for the explosion. Neither cut needs to replay its predecessor. -/
+structure Arrival where
+  private mk ::
+  landscape : Scene 5539
+  approach : Scene 1555
+  pad : Page
+  colors : Palette
+
+def prepare (opening : Alku.Art) (hangar : Animation .landing) (pad : Page) (colors : Palette)
+    (costs : Vector (Duration .video) 114) : Arrival :=
+  ⟨Alku.scene opening,scene hangar pad colors costs (Alku.horizon opening),pad,colors⟩
 
 end Second.Landing

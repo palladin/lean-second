@@ -18,30 +18,58 @@ structure Writer (stores : Nat) (σ : Type) where
     StateM σ Unit := do
   if h : pos < 320*200 then modify (w.put k ⟨pos,h⟩ color)
 
+/-- Only VRAM survives into the next refresh. An exposed image may
+    contain earlier pixels even after every store has completed. -/
+structure Memory where
+  pixels : Page
+
+structure Visible where
+  pixels : Page
+
 structure Pages where
-  memory : Page
-  visible : Page
+  private mk ::
+  memory : Memory
+  visible : Visible
+
+def Memory.latched (p : Memory) : Pages := ⟨p,⟨p.pixels⟩⟩
+
+abbrev Point (stores height : Nat) := Fin height × Deadline stores
+
+def ordered (first : Deadline n) (points : Array (Point n h)) : Bool :=
+  let rec check (row : Nat) (done : Deadline n) : List (Point n h) → Bool
+    | [] => true
+    | (y,k)::rest => row < y.val && done ≤ k && check y.val k rest
+  check 0 first points.toList
 
 /-- Amount of work that has reached video memory when a scanline is read.
     Sparse samples are measured in the writer's own units. A constant
     sweep represents a page that is already complete or has yet to start. -/
 structure Sweep (stores : Nat) (height : Nat := 200) where
   first : Deadline stores
-  samples : Array (Fin height × Deadline stores) := #[]
+  samples : Array (Point stores height)
+  monotone : ordered first samples = true
 
 abbrev Timing (stores ticks : Nat) (height : Nat := 200) := Vector (Sweep stores height) ticks
 
-def Sweep.complete : Sweep n := ⟨Fin.last n, #[]⟩
+def Sweep.complete : Sweep n := ⟨Fin.last n, #[], rfl⟩
 
-/-- Reassemble the checked sample columns emitted by the asset compiler. -/
-def timing (first : Vector (Deadline n) ticks) (tick : Vector (Fin ticks) m)
-    (row : Vector (Fin h) m) (done : Vector (Deadline n) m) : Timing n ticks h := Id.run do
-  let mut result : Timing n ticks h := first.map fun k => ⟨k,#[]⟩
-  for h : i in [:m] do
+private def group (tick : Vector (Fin ticks) m) (row : Vector (Fin h) m)
+    (done : Vector (Deadline n) m) : Vector (Array (Point n h)) ticks := Id.run do
+  let mut result := Vector.replicate ticks (#[] : Array (Point n h))
+  for hi : i in [:m] do
     let j := tick[i]
-    let sweep := result[j]
-    result := result.set j.val { sweep with samples := sweep.samples.push (row[i], done[i]) }
+    result := result.set j.val (result[j].push (row[i],done[i]))
   return result
+
+/-- Validate the reconstructed columns once, at elaboration. The
+    renderer can only receive rows in increasing scan order. -/
+def timing (first : Vector (Deadline n) ticks) (tick : Vector (Fin ticks) m)
+    (row : Vector (Fin h) m) (done : Vector (Deadline n) m)
+    (valid : let points := group tick row done
+             ∀ i : Fin ticks, ordered first[i] points[i] = true := by native_decide) :
+    Timing n ticks h :=
+  let points := group tick row done
+  Vector.ofFn fun i => ⟨first[i],points[i],valid i⟩
 
 /-- Interpolate with exact integer division. No partial store becomes visible. -/
 private def between (a b : Deadline n) (dy rows : Nat) (fits : dy ≤ rows) : Deadline n :=
@@ -73,11 +101,18 @@ def Sweep.lines (s : Sweep n height) : Vector (Deadline n) height := Id.run do
 
 /-- The scanline samples one prefix of the draw. Every store, including
     late writes and overwrites, still reaches the next frame's memory. -/
-def scan (sweep : Sweep n) : Writer n Pages :=
+private def scan (sweep : Sweep n) : Writer n Pages :=
   let limits := sweep.lines
   { put := fun k i color pages =>
     let ⟨memory,visible⟩ := pages
     let ready := k.val < limits[row i].val
-    ⟨memory.set i.val color, if ready then visible.set i.val color else visible⟩ }
+    ⟨⟨memory.pixels.set i.val color⟩,
+     if ready then ⟨visible.pixels.set i.val color⟩ else visible⟩ }
+
+/-- Seed both views with the same page. The painter supplies only its
+    stores and effect state, which also lets the trace writer reuse it. -/
+@[inline] def Sweep.run (sweep : Sweep n) (previous : Memory)
+    (paint : Writer n Pages → StateM Pages α) : α × Pages :=
+  (paint (scan sweep)).run previous.latched
 
 end Second.Scanout

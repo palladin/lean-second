@@ -44,11 +44,17 @@ def allocate? (previous : Layout) (front : Fin 24 → Bool) : Option Layout := d
         faces := faces.set i.val (.fresh ⟨slot⟩)
   return faces
 
+/-- The palette leases belong to this particular posed mesh. -/
+structure Assignment (shape : Pose) where
+  layout : Layout
+  unique : exclusive layout = true
+  covers : (List.finRange 24).all (fun i => (layout[i] != .back) == shape.needsBank i) = true
+
 /-- A long draw spans two refreshes. The palette is already live on
     the first. Only the completed page is scanned on the second. -/
 inductive Refresh where
   | finish
-  | draw (shape : Pose) (layout : Layout)
+  | draw (shape : Pose) (banks : Assignment shape)
 
 private inductive Phase where
   | ready
@@ -69,7 +75,10 @@ private def compile : Option (Vector Refresh drawTicks) := do
     | .ready | .catchUp =>
       let shape := pose t
       let faces ← allocate? previous shape.needsBank
-      plan := plan.set t.val (.draw shape faces)
+      if ok : exclusive faces = true ∧
+          (List.finRange 24).all (fun i => (faces[i] != .back) == shape.needsBank i) = true then
+        plan := plan.set t.val (.draw shape ⟨faces,ok.1,ok.2⟩)
+      else failure
       previous := faces
       let budget := if let .catchUp := phase then
           if shrink t == 0 then 1750 else 1680
@@ -80,11 +89,5 @@ private def compile : Option (Vector Refresh drawTicks) := do
 /-- Check the finite choreography when elaborating this module. There is
     no substitute color or allocator failure case in the renderer. -/
 def schedule : Vector Refresh drawTicks := compile.get (by native_decide)
-
-theorem validOwnership : schedule.toArray.all (fun r => match r with
-    | .finish => true
-    | .draw shape faces => exclusive faces &&
-        (List.finRange 24).all fun i => (faces[i] != .back) == shape.needsBank i) = true :=
-  by native_decide
 
 end Second.Glenz

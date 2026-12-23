@@ -1,8 +1,10 @@
 import Second.Timeline
 import Second.Effects.City
 import Second.Effects.Credits
+import Second.Effects.Glenz
 import Second.Effects.Lens
-import Second.Effects.Logo
+import Second.Effects.Pam
+import Second.Effects.Techno
 import Second.Effects.Scroll
 import Second.Effects.Terrain
 import Second.Effects.Zoom
@@ -10,56 +12,66 @@ import Second.Effects.Zoom
 namespace Second
 
 structure Visuals where
-  landscape : Scene 5539
-  approach : Scene 1555
-  impact : Scene 379
+  arrival : Landing.Arrival
+  explosion : Pam.Art
   title : Logo.Picture
-  glenz : Scene 3074
+  platform : Platform
+  glassScan : Glenz.Timing
   tunnel : Scene 1061
-  techno : Scene 4006
-  panic : Scene 440
+  rings : Techno.Maps
+  troll : Logo.BankedPicture
+  barPeriod : Period .source
   portrait : Zoom.Portrait
   plasma : Scene 4718
   balls : Scene 2580
-  ice : Scene 785
-  city : Scene 3912
-  logo : Logo.Picture
+  finale : City.Finale
 
 namespace Visuals
+
+/-- Inputs shared across a cut have a single binding in the edit. -/
+def impact (s : Visuals) := Pam.scene s.explosion s.arrival
+def glenz (s : Visuals) := Glenz.scene s.title s.platform s.glassScan
+def techno (s : Visuals) := Techno.scene s.rings s.troll.toPicture s.barPeriod
+def panic (s : Visuals) := PanicEnd.scene s.troll
 
 private def shortBalls (s : Visuals) := s.balls.map fun t frame =>
   if t.val < 32 then frame.tint (.blend .white (128 - 4*t.val)) else frame
 
 def timeline (s : Visuals) :=
-  Timeline.part "alku" s.landscape
-    |>.seq (.part "u2a" s.approach)
-    |>.seq (.part "pam" s.impact)
-    |>.seq (.part "beglogo" (Logo.title s.title))
-    |>.seq (.part "glenz" s.glenz)
-    |>.seq (.part "tunneli" s.tunnel)
-    |>.seq (.part "techno" s.techno)
-    |>.seq (.part "panicend" s.panic)
-    |>.seq (.part "mntscrl" Scroll.forest)
-    |>.seq (.part "lnszoom" (Lens.scene s.portrait))
-    |>.seq (.part "plzpart" s.plasma)
-    |>.seq (.part "minvball" (s.balls.take 2572))
-    |>.seq (.part "rayscrl" Scroll.water)
-    |>.seq (.part "sinfld" Terrain.scene)
-    |>.seq (.part "jplogo" s.ice)
-    |>.seq (.part "u2e" s.city)
-    |>.seq (.part "endlogo" (City.closing s.logo))
-    |>.seq (.part "cred" Credits.credits)
-    |>.seq (.part "endscrl" Credits.roll)
+  Timeline.part .alku s.arrival.landscape
+    |>.seq (.part .u2a s.arrival.approach)
+    |>.seq (.part .pam s.impact)
+    |>.seq (.part .beglogo (Logo.title s.title))
+    |>.seq (.part .glenz s.glenz)
+    |>.seq (.part .tunneli s.tunnel)
+    |>.seq (.part .techno s.techno)
+    |>.seq (.part .panicend s.panic)
+    |>.seq (.part .mntscrl Scroll.forest)
+    |>.seq (.part .lnszoom (Lens.scene s.portrait))
+    |>.seq (.part .plzpart s.plasma)
+    |>.seq (.part .minvball (s.balls.take 2572))
+    |>.seq (.part .rayscrl Scroll.water)
+    |>.seq (.part .sinfld Terrain.scene)
+    |>.seq (.part .jplogo s.finale.ice)
+    |>.seq (.part .u2e s.finale.city)
+    |>.seq (.part .endlogo s.finale.endLogo)
+    |>.seq (.part .cred Credits.credits)
+    |>.seq (.part .endscrl Credits.roll)
 
 /-- The original five-part cut fades the title directly into the tunnel. -/
 def short (s : Visuals) :=
   let opening : Scene 534 := Logo.reveal s.title 42
-  let closing : Scene 440 := Logo.reveal s.logo 47
-  Timeline.part "beglogo" (opening.fadeOut 48)
-    |>.seq (.part "tunneli" s.tunnel)
-    |>.seq (.part "lnszoom" (Zoom.scene s.portrait))
-    |>.seq (.part "minvball" s.shortBalls)
-    |>.seq (.part "endlogo" (closing.fadeOut 64))
+  let closing : Scene 440 := Logo.reveal s.finale.logo 47
+  Timeline.part .beglogo (opening.fadeOut 48)
+    |>.seq (.part .tunneli s.tunnel)
+    |>.seq (.part .lnszoom (Zoom.scene s.portrait))
+    |>.seq (.part .minvball s.shortBalls)
+    |>.seq (.part .endlogo (closing.fadeOut 64))
+
+/-- All choices of artwork for this edit share one static plan. -/
+private def planOf {p : Plan n} (_ : Visuals → Timeline p) := p
+
+def fullPlan := planOf timeline
 
 end Visuals
 end Second

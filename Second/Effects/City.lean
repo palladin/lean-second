@@ -13,7 +13,7 @@ private def colors : Palette :=
   let raw := Embedded.cityPalette
   (((raw.set 252 .black).set 253 .white).set 254 .white).set 255 .black
 
-private def bands (pic : Logo.Picture) : Page := Vector.ofFn fun i =>
+private def bands (pic : Logo.Picture) : Page := Pixels.ofFn fun i =>
   let x := i.val%320
   let y := i.val/320
   let middle := 68 ≤ x && x ≤ 252
@@ -39,10 +39,10 @@ private def flash (t : Fin 3617) : Palette :=
 /-- At the taller video mode the display reads through the 1,536 bytes
     between page starts, retaining the data left by the ice scene. -/
 private def wide (ice : Pixels 320 400) (first second : Page) : Pixels 320 400 :=
-  first ++ ice.extract 64000 65536 ++ second.extract 0 62464
+  ⟨first.data ++ ice.data.extract 64000 65536 ++ second.data.extract 0 62464⟩
 
-private def opening (logo : Logo.Picture) : Scene 295 :=
-  let ice := Ice.hold logo
+private def opening (entry : Ice.Handoff) : Scene 295 :=
+  let ice := entry.settled
   let mask := bands ice
   -- The DAC reaches entry 252 five rows into the scan. Use a spare
   -- index in the mask for those rows until the fade finishes.
@@ -57,7 +57,7 @@ private def opening (logo : Logo.Picture) : Scene 295 :=
     else ⟨320,200,mask,pal⟩
 
 private def view (i : Fin 1801) : Display.Page .displayed i :=
-  let back := Display.Page.begin i (.replicate _ 255)
+  let back := Display.Page.begin i (.fill 255)
   (back.rasterize fun pixels => render flight pixels i).present
 
 private def swaps := Schedule.city Embedded.cityCosts
@@ -78,19 +78,19 @@ private def fly : Scene 3617 :=
       else view (pose t.succ)
     (page.frame (flash t), page)
 
-def scene (logo : Logo.Picture) : Scene 3912 := (opening logo).seq fly
-
 /-- Retain the last submission to each physical slot. The mode switch
     exposes pages zero and one together under the white palette. -/
-private def handoff : Pixels 320 400 :=
+private structure Exit where
+  last : Display.Page .displayed (pose 3617)
+  tall : Pixels 320 400
+
+private def handoff (entry : Ice.Handoff) : Exit :=
   let slots := swaps.foldl (fun bank swap =>
     match swap.image with
     | .pose i => bank.set swap.slot.val i) (Vector.replicate 4 (pose 0))
-  wide (Ice.hold Embedded.ice).pixels (view slots[0]).scan (view slots[1]).scan
+  ⟨view (pose 3617), wide entry.settled.pixels (view slots[0]).scan (view slots[1]).scan⟩
 
-private def finalPage := view (pose 3617)
-
-def closing (logo : Logo.Picture) : Scene 630 :=
+private def closing (exit : Exit) (logo : Logo.Picture) : Scene 630 :=
   Scene.draw fun t =>
     -- The caption is written offscreen while the display is blank.
     if 627 ≤ t.val then .black 320 400 else
@@ -98,7 +98,19 @@ def closing (logo : Logo.Picture) : Scene 630 :=
       if i.val ≥ 170 then Color.white
       else if t.val ≥ 542 then Color.blend .black (2*(t.val-541)) logo.palette[i]
       else Color.blend .white (128-(t.val-47)) logo.palette[i]
-    if t.val < 9 then finalPage.frame pal
-    else ⟨320,400,if t.val < 38 then handoff else logo.pixels,pal⟩
+    if t.val < 9 then exit.last.frame pal
+    else ⟨320,400,if t.val < 38 then exit.tall else logo.pixels,pal⟩
+
+/-- Named chapters can still be entered independently. The 1,536 bytes
+    between city pages always come from the ice page used at entry. -/
+structure Finale where
+  private mk ::
+  ice : Scene 785
+  city : Scene 3912
+  endLogo : Scene 630
+  logo : Logo.Picture
+
+def finale (entry : Ice.Handoff) (logo : Logo.Picture) : Finale :=
+  ⟨entry.scene, (opening entry).seq fly, closing (handoff entry) logo, logo⟩
 
 end Second.City

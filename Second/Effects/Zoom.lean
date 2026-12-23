@@ -6,7 +6,7 @@ namespace Second.Zoom
 private abbrev Texture := Pixels 256 256
 
 private def quarterTurn (src : Texture) : Texture :=
-  Vector.ofFn fun i =>
+  Pixels.ofFn fun i =>
     let x := i.val % 256
     let y := i.val / 256
     Pixels.atXY src ⟨y, by omega⟩ ⟨255 - x, by omega⟩
@@ -31,7 +31,7 @@ private def rotate (normal turned : Texture) (p : Pose) : Pixels 160 100 :=
     let k : BoundedFixed .scalar 0 1 100 := .ofScaled (i.val + 1)
     let advance (v : Position) (d : Delta) := v.add (((d.scale aspect).down 16).scale k)
     address (advance q.x q.dx) (advance q.y q.dy)
-  Vector.ofFn fun i =>
+  Pixels.ofFn fun i =>
     let base := rows.get ⟨i.val / 160, by omega⟩
     let delta := cols.get ⟨i.val % 160, by omega⟩
     tex.get (base + delta).toFin
@@ -48,7 +48,7 @@ private def flash (t : Fin 2000) (c : Color) : Color :=
 
 /-- Crop the same page used for refraction to the square, wrapping texture. -/
 private def texture (page : Pixels 320 200) : Texture :=
-  Vector.ofFn fun i =>
+  Pixels.ofFn fun i =>
     let x := i.val % 256 + 32
     let row := i.val / 256 * 10 / 11 - 18
     let y : Fin 200 := if h : row < 200 then ⟨row, h⟩ else 0
@@ -63,7 +63,7 @@ def scene (p : Portrait) : Scene 2000 :=
     let colors := p.palette.map (flash t)
     -- Horizontal doubling starts four retraces before line doubling.
     if t.val < 4 then
-      let out : Pixels 320 200 := Vector.ofFn fun i =>
+      let out : Pixels 320 200 := Pixels.ofFn fun i =>
         if h : i.val < 320*100 then page[i.val/2] else 0
       ⟨320,200,out,colors⟩
     else ⟨160,100,page,colors⟩

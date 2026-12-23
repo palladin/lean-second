@@ -1,24 +1,40 @@
 import Second.Time
-import Second.Video
+import Second.Scene
 
 namespace Second
 
 /-- Each interpreter chooses its own effects and a state indexed by the
     next tick to present. Cancellation belongs to the interpreter's monad. -/
 structure Interpreter (m : Type → Type) (state : Nat → Type) where
-  present : {tick : Nat} → state tick → Frame → Block tick → m (state (tick+1))
+  present : {tick : Nat} → state tick → TimedFrame tick → Block tick → m (state (tick+1))
+
+namespace Interpreter
+
+def lift [Pure m] (out : Interpreter Id s) : Interpreter m s where
+  present state frame block := pure (out.present state frame block)
+
+/-- Feed both observers the same tick, left to right. Cancellation by
+    the first observer skips the second and prevents further output. -/
+def product [Monad m] (left : Interpreter m s) (right : Interpreter m r) :
+    Interpreter m (fun t => s t × r t) where
+  present state frame block := do
+    let a ← left.present state.1 frame block
+    let b ← right.present state.2 frame block
+    return (a,b)
+
+end Interpreter
 
 /-- A streaming indexed monad. A return preserves time. Presenting one
     frame consumes exactly the corresponding audio and advances by one.
     Thunks keep the rest of the show off the heap until it is needed. -/
 inductive Program (α : Type) : Nat → Nat → Type where
   | pure (value : α) : Program α t t
-  | emit (frame : Frame) (audio : Block t) (next : Unit → Program α (t+1) stop) :
+  | emit (frame : TimedFrame t) (audio : Block t) (next : Unit → Program α (t+1) stop) :
       Program α t stop
 
 namespace Program
 
-def present (frame : Frame) (audio : Block t) : Program Unit t (t+1) :=
+def present (frame : TimedFrame t) (audio : Block t) : Program Unit t (t+1) :=
   .emit frame audio fun _ => .pure ()
 
 def bind (p : Program α a b) (next : α → Program β b c) : Program β a c :=

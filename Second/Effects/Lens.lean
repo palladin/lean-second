@@ -17,7 +17,7 @@ private def highlights (palette : Palette) (age : Nat) : Palette :=
 
 /-- The diagonal wipe runs across a linear page in 1/64-pixel steps. -/
 private def reveal (page : Page) (t : Nat) : Page := Id.run do
-  let mut out : Page := .replicate _ 0
+  let mut out : Page := .fill 0
   if t == 0 then return out
   let elapsed : Int := (6*t : Nat) - (1:Int)
   for y in [:200] do
@@ -43,7 +43,7 @@ private def order (head stop k : Nat) (hk : k < count) (fits : stop ≤ count) :
 
 /-- The segment tail holds a second copy of the last 1,536 visible pixels. -/
 def segment (p : Zoom.Portrait) : Vector UInt8 65536 :=
-  p.page ++ p.page.extract 62464 64000
+  p.page.data ++ p.page.data.extract 62464 64000
 
 def paint (p : Zoom.Portrait) (source : Vector UInt8 65536) (i : Fin 715)
     (writer : Scanout.Writer stores σ) : StateM σ Unit := do
@@ -66,13 +66,12 @@ def paint (p : Zoom.Portrait) (source : Vector UInt8 65536) (i : Fin 715)
 
 private def lens (p : Zoom.Portrait) : Scene 723 :=
   let source := segment p
-  Scene.stateful p.page fun t page =>
+  Scene.stateful (⟨p.page⟩ : Scanout.Memory) fun t page =>
     if h : t.val < 715 then
       let i : Fin 715 := ⟨t.val,h⟩
-      let writer := Scanout.scan Embedded.lensScan[i]
-      let (_,pages) := (paint p source i writer).run ⟨page,page⟩
-      (⟨320,200,pages.visible,highlights p.tinted i.val⟩,pages.memory)
-    else (⟨320,200,page,p.tinted⟩,page)
+      let (_,pages) := Embedded.lensScan[i].run page (paint p source i)
+      (⟨320,200,pages.visible.pixels,highlights p.tinted i.val⟩,pages.memory)
+    else (⟨320,200,page.pixels,p.tinted⟩,page)
 
 def scene (p : Zoom.Portrait) : Scene 3185 :=
   let wipe : Scene 462 := Scene.draw fun t =>

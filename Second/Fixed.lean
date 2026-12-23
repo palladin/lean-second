@@ -116,6 +116,34 @@ abbrev SumFits [Binary α] (x y : Fixed u f α) : Prop :=
     have : phase < period := Nat.mod_lt _ (by omega)
     omega⟩
 
+/-- Positions visited before a release or the end of a one-shot. A loop
+    is folded only when reading a sample. The next cursor may be one
+    stride beyond the last read, even when the instrument changes. -/
+def positions (x step : Playhead) (loopAt : Option (Fin length)) (limit : Nat) :
+    Σ count : Fin (limit+1), Fin count.val → {p : Playhead // (p.down 0).whole < length} :=
+  if moving : 0 < step.raw then
+    match loopAt with
+    | some start =>
+      ⟨Fin.last limit, fun i =>
+        let p : Playhead := ⟨x.raw + i.val * step.raw⟩
+        if h : (p.down 0).whole < length then ⟨p,h⟩
+        else
+          let wrapped := p.wrapLoop start
+          ⟨wrapped.val,wrapped.property.2⟩⟩
+    | none =>
+      let remaining := length * 65536 - x.raw
+      let available := (remaining + step.raw - 1) / step.raw
+      ⟨⟨min limit available, Nat.lt_succ_of_le (Nat.min_le_left ..)⟩, fun i =>
+        ⟨⟨x.raw + i.val * step.raw⟩, by
+          have bound : i.val < available := (Nat.lt_min.mp i.isLt).2
+          have := (Nat.lt_div_iff_mul_lt moving).mp bound
+          change (x.raw + i.val * step.raw) >>> 16 < length
+          rw [Nat.shiftRight_eq_div_pow]
+          apply (Nat.div_lt_iff_lt_mul (by decide : 0 < 2^16)).2
+          unfold remaining at *
+          omega⟩⟩
+  else ⟨0, Fin.elim0⟩
+
 end Fixed
 
 /-- An exact value, with a closed interval for its numerator. Bounds and

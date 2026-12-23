@@ -11,6 +11,10 @@ structure Bytes (n : Nat) where
 
 namespace Bytes
 
+@[inline] def toArray (b : Bytes n) : Array UInt8 := b.data.data
+
+@[inline] def toVector (b : Bytes n) : Vector UInt8 n := ⟨b.toArray,b.size_eq⟩
+
 @[inline] def get (b : Bytes n) (i : Fin n) : UInt8 :=
   b.data[i.val]'(b.size_eq.symm ▸ i.isLt)
 

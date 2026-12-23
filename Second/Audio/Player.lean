@@ -235,29 +235,36 @@ def advance (v : Voice) (e : Cell) (tick : Nat) (timing : Timing := .continuous)
   | .dma _, .play .., .retrigger _, 0 => return { next with release := next.releaseAt onset }
   | _, _, _, _ => return next
 
-private def locate (clip : Clip n) (cursor : Playhead) :
-    Option { p : Playhead // (p.down 0).whole < n } :=
-  if h : (cursor.down 0).whole < n then some ⟨cursor, h⟩
-  else clip.repeatFrom.map fun start =>
-    let wrapped := cursor.wrapLoop start
-    ⟨wrapped.val, wrapped.property.2⟩
+/-- The active prefix of a voice has a bounded PCM read at each position.
+    Silence still retains the instrument and its tracker effect memory. -/
+private structure Span (n : Nat) where
+  next : Voice
+  count : Fin (n+1)
+  read : Fin count.val → UInt8
 
-/-- Render one contiguous piece between tracker events. Only a one-shot
-    sample can run out of data before the next event. -/
-private def render (v : Voice) (mixer : Mixer α) (first : Instant .source) (n : Nat) :
-    Voice × Vector α n := Id.run do
+/-- Seeking uses only the endpoint. Mixing also evaluates the samples.
+    Both paths obey the same release, end-of-sample and loop rules. -/
+private def span (v : Voice) (first : Instant .source) (n : Nat) : Span n :=
+  match v.sample with
+  | none => ⟨v, 0, Fin.elim0⟩
+  | some ⟨_,clip⟩ =>
+    let limit := min n (v.release.elim n (fun stop => (stop.since first).val))
+    let step := v.stride.toNat
+    let ⟨count,atIndex⟩ := v.cursor.positions step clip.repeatFrom limit
+    let next := if h : 0 < count.val then
+        { v with cursor := (atIndex ⟨count.val-1,by omega⟩).val + step }
+      else v
+    ⟨next, count.castLE (Nat.succ_le_succ (Nat.min_le_left ..)), fun i =>
+      let p := atIndex i
+      clip.pcm.get ⟨_,p.property⟩⟩
+
+private def Span.render (piece : Span n) (mixer : Mixer α) : Vector α n := Id.run do
+  let weight := mixer.weight piece.next.volume
   let mut result := Vector.replicate n mixer.silent
-  let some ⟨_, sample⟩ := v.sample | return (v, result)
-  let stride := v.stride.toNat
-  if stride == .literal 0 then return (v, result)
-  let weight := mixer.weight v.volume
-  let mut cursor := v.cursor
-  let active := min n (v.release.elim n (fun stop => (stop.since first).val))
-  for h : i in [:active] do
-    let some ⟨pos, valid⟩ := locate sample cursor | break
-    result := result.set i (weight (sample.pcm.get ⟨_, valid⟩)) (Nat.lt_of_lt_of_le h.upper (Nat.min_le_left ..))
-    cursor := pos + stride
-  return ({ v with cursor }, result)
+  for h : i in [:piece.count.val] do
+    let i : Fin piece.count.val := ⟨i,h.upper⟩
+    result := result.set i.val (weight (piece.read i)) (by omega)
+  return result
 
 end Voice
 
@@ -276,57 +283,57 @@ def Song.endTime (song : Song rowCount) := song.boundary ⟨song.ticks⟩
 
 namespace Player
 
-private def advance (player : Player) (song : Song rowCount) : Player :=
+private def advance (player : Player) (song : Song rowCount) (more : player.beat.val < song.ticks) :
+    Player :=
   let t := player.beat
   let onset := song.sourceBoundary t
-  let voices := if h : t.val < song.ticks then
-      let beat := song.beats[t.val]
-      Vector.zipWith (fun v e => v.advance e beat.phase.val song.timing onset) player.voices song.rows[beat.row]
-    else .replicate _ {}
+  let beat := song.beats[t.val]
+  let voices := Vector.zipWith (fun v e => v.advance e beat.phase.val song.timing onset)
+    player.voices song.rows[beat.row]
   let remaining := (song.sourceBoundary t.next).since onset
   { player with voices, beat := t.next, remaining }
 
+/-- Traverse the current span and at most one more per tracker event.
+    Events at the same source sample all run before that sample is heard.
+    Only the observer decides whether to evaluate the PCM reads. -/
+@[inline] private def walk (player : Player) (song : Song rowCount) (n : Nat) (initial : σ)
+    (observe : {size : Nat} → (offset : Nat) → offset + size ≤ n →
+      Vector (Voice.Span size) 8 → σ → σ) : σ × Player := Id.run do
+  let mut out := initial
+  let mut p := player
+  let mut offset : Fin (n+1) := 0
+  for _ in [:song.ticks - player.beat.val + 1] do
+    if offset.val == n then break
+    if p.remaining == 0 then
+      if more : p.beat.val < song.ticks then p := p.advance song more
+      else break
+    let size := min (n - offset.val) p.remaining.val
+    have fits : offset.val + size ≤ n := by omega
+    let first := (song.sourceBoundary p.beat).val - p.remaining.val
+    let pieces := p.voices.map (·.span ⟨first⟩ size)
+    out := observe offset.val fits pieces out
+    p := { p with voices := pieces.map Voice.Span.next, remaining := ⟨p.remaining.val - size⟩ }
+    offset := ⟨_,Nat.lt_succ_of_le fits⟩
+  return (out, p)
+
 /-- Enter a chapter at the same sample as sequential playback. Skipped
     voices advance arithmetically without reading or mixing their PCM. -/
-def seek (song : Song rowCount) (sample : Instant .output) : Player := Id.run do
+def seek (song : Song rowCount) (sample : Instant .output) : Player :=
   let (position,phase) : Instant .source × DMA.Phase := match song.timing with
     | .continuous => (⟨sample.val⟩,0)
     | .dma _ => DMA.position sample
-  let onset := song.sourceBoundary 0
-  let mut p : Player := { remaining := onset.since position, phase }
-  let mut left := (position.since onset).val
-  for _ in [:song.ticks] do
-    if left == 0 then break
-    p := p.advance song
-    let take := min left (min p.remaining.val (sampleRate*5/2))
-    let count : BoundedFixed .scalar 0 0 (sampleRate*5/2 : Nat) := .ofScaled take
-    let voices := p.voices.map fun v =>
-      { v with cursor := v.cursor + (v.stride.scale count).toNat }
-    p := { p with voices, remaining := ⟨p.remaining.val - take⟩ }
-    left := left - take
-  return p
+  let start : Player := { remaining := (song.sourceBoundary 0).since 0, phase }
+  (start.walk song position.val () (fun _ _ _ _ => ())).2
 
-/-- Split the mix at each tracker event on the source clock. -/
 private def mix (player : Player) (song : Song rowCount) (mixer : Mixer α) (length : Duration .source) :
-    Vector Stereo length.val × Player := Id.run do
-  let count := length.val
-  let mut out : Vector Stereo count := Vector.replicate count ⟨0, 0⟩
-  let mut p := player
-  let mut first := 0
-  for _ in [:count] do
-    if first == count then break
-    if p.remaining == 0 then p := p.advance song
-    let stop := min count (first + p.remaining.val)
-    let time : Instant .source := ⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩
-    let rendered := p.voices.map (·.render mixer time (stop - first))
-    let voices := rendered.map Prod.fst
-    let tracks := rendered.map Prod.snd
-    for h : i in [:stop - first] do
-      let sample := mixer.combine tracks ⟨i, h.upper⟩
-      out := out.set (first + i) sample (by have : i < stop - first := h.upper; omega)
-    p := { p with voices, remaining := ⟨p.remaining.val - (stop - first)⟩ }
-    first := stop
-  return (out, p)
+    Vector Stereo length.val × Player :=
+  player.walk song length.val (.replicate _ ⟨0,0⟩) fun {size} offset fits pieces output => Id.run do
+    let tracks := pieces.map (·.render mixer)
+    let mut out := output
+    for h : i in [:size] do
+      let sample := mixer.combine tracks ⟨i,h.upper⟩
+      out := out.set (offset+i) sample (by have : i < size := h.upper; omega)
+    return out
 
 /-- Interpolation can read across the next block boundary. Preview two
     pairs from the next state without consuming them. Seeking reconstructs

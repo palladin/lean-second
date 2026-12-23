@@ -5,7 +5,8 @@ open Second
 /-- Optional video sink for compare.py. Stream one indexed frame at a
     time, preserving native dimensions and six-bit DAC components. -/
 private def capture (sink : IO.FS.Stream) : Interpreter IO (Progress n) where
-  present clock frame block := do
+  present clock picture block := do
+    let frame := picture.image
     sink.putStr s!"{frame.width} {frame.height}\n"
     let mut dac := ByteArray.emptyWithCapacity 768
     for c in frame.palette.toArray do
@@ -36,7 +37,7 @@ private def particleStores (out : IO.FS.Stream) : IO Unit := do
       send out bytes
       loop (i+1) next n (by omega)
   let start : Balls.State 0 := {}
-  out.write ⟨start.page.toArray⟩
+  out.write ⟨start.page.pixels.toArray⟩
   loop 0 start.cloud 2442 (by decide)
 
 private def tunnelStores (out : IO.FS.Stream) : IO Unit := do
@@ -64,11 +65,11 @@ private def scrollStores (out : IO.FS.Stream) (l : Scroll.Layout) (art : Scroll.
     once. Adjacent completed pages give the full sequence of changes. -/
 private def glassStores (out : IO.FS.Stream) : IO Unit := do
   let start := Glenz.initial Embedded.platform
-  out.write ⟨start.vram.toArray⟩
+  out.write ⟨start.vram.pixels.toArray⟩
   let mut state := start
   for tick in List.finRange Glenz.drawTicks do
-    state := Glenz.update start.vram Embedded.platform.colors tick state
-    out.write ⟨state.vram.toArray⟩
+    state := Glenz.update start.vram.pixels Embedded.platform.colors tick state
+    out.write ⟨state.vram.pixels.toArray⟩
 
 def main (args : List String) : IO Unit := do
   let out ← IO.getStdout

@@ -22,7 +22,6 @@ private abbrev Page := Pixels 320 200
 
 structure State where
   private heights : Buffer := .replicate _ 0
-  private page : Page := .replicate _ 0
   private angle : Fixed .angle 3 := .literal 0
   private x : UInt16 := 0
   private y : UInt16 := 0
@@ -101,7 +100,7 @@ private def march (buf : Buffer) (x y dx dy dest : UInt16) : Buffer := Id.run do
 
 private def reveal (buf : Buffer) (line : Fin 169) : Page := Id.run do
   let offset := line.val
-  let mut out : Page := .replicate _ 0
+  let mut out : Page := .fill 0
   for hy : y in [:130-offset] do
     have : y < 130-offset := hy.upper
     for hx : x in [:160] do
@@ -123,7 +122,7 @@ private def offset (step : Fin 668) : Fin 169 :=
 
 private def spin (n : Nat) : Fixed .angle 3 := .literal ((sine (4*n)).tdiv 15) rfl
 
-private def draw (state : State) (step : Fin 668) : State := Id.run do
+private def draw (state : State) (step : Fin 668) : Frame × State := Id.run do
   let angle := state.angle + spin (step.val+1)
   let a := (angle.down 0).whole
   let fx := 160*sine a
@@ -139,14 +138,11 @@ private def draw (state : State) (step : Fin 668) : State := Id.run do
     have : i < 98*160 := hi.upper
     heights := heights.set i 0 (by omega)
   let move (p : UInt16) (d : Int) := p + ((d.tdiv 256)*4).toInt16.toUInt16
-  return ⟨heights,page,angle,move state.x fx,move state.y fy⟩
+  return (⟨320,200,page,palette⟩,⟨heights,angle,move state.x fx,move state.y fy⟩)
 
 def scene : Scene 2060 :=
-  Scene.stateful ({} : State) fun t state =>
-    let clock := t.val-26
-    let next := if h : 0 < clock ∧ clock ≤ 2004 ∧ clock%3 = 0 then
-        draw state ⟨clock/3 - 1,by omega⟩
-      else state
-    (⟨320,200,next.page,palette⟩,next)
+  let lead := Scene.hold 29 ⟨320,200,.fill 0,palette⟩
+  let moving := Scene.stateful ({} : State) fun step state => draw state step
+  lead.seq (moving.cadence 3 27)
 
 end Second.Terrain

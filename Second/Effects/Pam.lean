@@ -1,6 +1,6 @@
 import Second.Assets
 import Second.Display
-import Second.Scene
+import Second.Effects.Landing
 
 namespace Second.Pam
 
@@ -48,9 +48,9 @@ private def project (art : Art) (pages : State) (t : Fin 379) : State × Fin 42 
 
 /-- The landing pad stays visible through the lead-in. The projector
     advances every fourth tick and uses the first 40 of the 42 packets. -/
-def scene (art : Art) (pad : Pixels 320 200) (colors : Palette) : Scene 379 :=
+def scene (art : Art) (arrival : Landing.Arrival) : Scene 379 :=
   Scene.stateful ({} : State) fun t pages =>
-    if t.val < 195 then (⟨320,200,pad,colors⟩, pages) else
+    if t.val < 195 then (⟨320,200,arrival.pad,arrival.colors⟩, pages) else
     let (next, age) := project art pages t
     let weight := 2 * flash[age].val
     (⟨320, 200, next.visible, art.colors.map (Color.blend .white weight)⟩, next)

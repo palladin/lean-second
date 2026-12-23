@@ -5,7 +5,7 @@ import Second.Effects.PanicEnd
 namespace Second.Bars
 
 abbrev Page := Pixels 320 200
-private def blank : Page := .replicate _ 0
+private def blank : Page := .fill 0
 
 /-- The first pulse follows the white flash by 54 refreshes and six
     source pairs. Subsequent pulses share the soundtrack's clock. -/
@@ -22,7 +22,7 @@ private def intensity (period : Period .source) (t : Instant .video) : Nat :=
   if n < 5 then 0 else 15 - (t.since (pulse period n).next).val
 
 private def wipe (period : Period .source) (t : Instant .video) : Frame := Id.run do
-  let mut out : Page := .replicate _ 15
+  let mut out : Page := .fill 15
   let mut flash := 128
   for hb : b in [:4] do
     have : b < 4 := hb.upper
@@ -149,7 +149,7 @@ private def depart (image : Page) (n : Nat) : Page :=
   let fine := (320-PanicEnd.slide (n-648))%8
   let dx := 320-(span/8*8+fine)
   if dx == 0 then image else
-    Vector.ofFn fun i => if i.val%320 < dx then 0 else image[i.val-dx]
+    Pixels.ofFn fun i => if i.val%320 < dx then 0 else image[i.val-dx]
 
 /-- Rotate one bitplane on each visit to a page. Between visits the
     remaining three planes supply the trail of earlier orientations. -/

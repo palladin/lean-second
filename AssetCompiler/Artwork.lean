@@ -51,24 +51,18 @@ private def splitRuns (src : ByteArray) : Line := Id.run do
 
 /-- Advance by the declared lengths, including the two-byte count on each line.
     Exact final coverage rules out short headers, short payloads and trailing data. -/
-def scan (src : ByteArray) : Vector Line 400 × Nat :=
-  let lines : StateM Nat (Vector Line 400) := Vector.ofFnM fun _ => do
-    let offset ← get
-    let start := offset + 2
-    let len := (src.extract offset start).data.foldr (fun b n => b.toNat + 256*n) 0
-    set (start + len)
-    return splitRuns (src.extract start (start + len))
-  lines.run 784
+private def decode (src : ByteArray) : Option (Pixels 320 400) := Data.parse src do
+  discard <| Data.take 784
+  let rows ← Vector.ofFnM fun _ : Fin 400 => do
+    let line := splitRuns (← Data.take (← Data.word)).data
+    if ok : Complete line then return (⟨expand line,ok.2.2⟩ : Vector UInt8 320)
+    else failure
+  return ⟨rows.flatten⟩
 
-abbrev Valid (src : ByteArray) :=
-  let (lines, stop) := scan src
-  stop = src.size ∧ ∀ i, Complete (lines.get i)
+abbrev Valid (src : ByteArray) := (decode src).isSome
 
 def pixels (src : ByteArray) (valid : Valid src) : Pixels 320 400 :=
-  let lines := (scan src).1
-  let rows : Vector (Vector UInt8 320) 400 :=
-    Vector.ofFn fun i => ⟨expand (lines.get i), (valid.2 i).2.2⟩
-  rows.flatten
+  (decode src).get valid
 
 end Raster
 

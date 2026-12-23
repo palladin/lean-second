@@ -50,7 +50,8 @@ private def checkerboard (src : Page) (size : Fin 49) : Page := Id.run do
       out := out.set (320*(base+y)+x) (src.get ⟨320*(100+y)+x, by omega⟩) (by omega)
   return out
 
-private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
+private def wipe (title : Logo.Picture) (tick : Fin 47) : Frame :=
+  let t := tick.val
   let q := (t+1)/4
   let top := min 260 (2*q*(q-1)+q*((t+1)%4+1))
   let bottom := top*125/260
@@ -67,14 +68,13 @@ private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
 
 private def entrance (title : Logo.Picture) (board : Platform) (settled : Page) : Scene 912 :=
   let inherited : Frame := ⟨320,400,title.pixels,title.palette.set 255 .black⟩
-  Scene.draw fun t =>
-    if t.val < 462 then inherited
-    else if t.val < 509 then wipe title (t.val-462)
-    else if t.val == 509 then .black 320 400
-    -- The first four platform scans already use the 200-line mode.
-    else if h : t.val-509 < 177 then
-      ⟨320,200,checkerboard board.pixels heights[t.val-509],board.colors⟩
-    else ⟨320,200,settled,board.colors⟩
+  let rise : Scene 176 := Scene.draw fun t =>
+    ⟨320,200,checkerboard board.pixels heights[t.succ.val],board.colors⟩
+  Scene.hold 462 inherited
+    |>.seq (.draw (wipe title))
+    |>.seq (.hold 1 (.black 320 400))
+    |>.seq rise
+    |>.seq (.hold 226 ⟨320,200,settled,board.colors⟩)
 
 def initial (platform : Platform) : Display :=
   let board := checkerboard platform.pixels heights[176]
@@ -82,7 +82,7 @@ def initial (platform : Platform) : Display :=
   let palette := Vector.ofFn fun i : Fin 256 =>
     if i.val < 16 then colors[i] else
     colors[i.val%8].map fun c => Color.dac (c.val + (if i.val%16 ≥ 8 then 16 else 0))
-  { vram := board, colors := palette }
+  { vram := ⟨board⟩, colors := palette }
 
 def update (board : Page) (colors : Palette) (tick : Tick) (state : Display) : Display :=
   match schedule[tick] with
@@ -113,16 +113,16 @@ private def solids (start : Display) (colors : Palette) (timing : Timing) : Scen
   Scene.stateful start fun t state =>
     if h : t.val < drawTicks then
       let tick : Tick := ⟨t.val,h⟩
-      let next := update start.vram colors tick state
-      let visible := scan state.vram next.vram timing[tick]
+      let next := update start.vram.pixels colors tick state
+      let visible := (scan state.vram next.vram timing[tick]).pixels
       let frame := if t.val < 2133-64 then ⟨320,200,visible,next.colors⟩
                    else fadeFrame visible state.colors next.colors
       (frame,next)
-    else if t.val < 2160 then (⟨320,200,state.vram,state.colors⟩,state)
+    else if t.val < 2160 then (⟨320,200,state.vram.pixels,state.colors⟩,state)
     else (.black 320 200,state)
 
 def scene (title : Logo.Picture) (board : Platform) (timing : Timing) : Scene 3074 :=
   let start := initial board
-  (entrance title board start.vram).seq (solids start board.colors timing)
+  (entrance title board start.vram.pixels).seq (solids start board.colors timing)
 
 end Second.Glenz

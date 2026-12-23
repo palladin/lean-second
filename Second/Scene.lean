@@ -11,7 +11,18 @@ structure Scene (ticks : Nat) where
   stateAt : (t : Fin (ticks+1)) → State t
   step : (t : Fin ticks) → State t.castSucc → Frame × State t.succ
 
+/-- A picture acquires its clock from a real scene step. Only the scene
+    can seal a picture with its tick. -/
+structure TimedFrame (tick : Nat) where
+  private mk ::
+  image : Frame
+
 namespace Scene
+
+def sample (s : Scene n) (t : Fin n) (state : s.State t.castSucc) :
+    TimedFrame t.val × s.State t.succ :=
+  let (picture,next) := s.step t state
+  (⟨picture⟩,next)
 
 def start (s : Scene n) : s.State 0 := s.stateAt 0
 
@@ -57,6 +68,35 @@ def map (s : Scene n) (f : Fin n → Frame → Frame) : Scene n :=
   { s with step := fun t state =>
       let (frame, next) := s.step t state
       (f t frame, next) }
+
+/-- Hold each drawing for a positive number of refreshes. The last
+    drawing may stay up for longer. Cache exactly one picture together
+    with its successor state, including when seeking into a hold. -/
+def cadence (s : Scene n) (every : Nat) (tail : Nat := 0)
+    (positive : 0 < every := by decide) (nonempty : 0 < n := by decide) :
+    Scene (n*every + tail) :=
+  let index (t : Nat) : Fin n := ⟨min (n-1) (t/every),by omega⟩
+  { State := fun t => Frame × s.State (index t.val).succ
+    stateAt := fun t =>
+      let i := index t.val
+      s.step i (s.stateAt i.castSucc)
+    step := fun t (frame,next) =>
+      let i := index t.val
+      let j := index (t.val+1)
+      if same : i = j then
+        (frame,frame,cast (congrArg (fun k : Fin n => s.State k.succ) same) next)
+      else
+        have advance : i.succ = j.castSucc := by
+          have lower : t.val/every ≤ (t.val+1)/every := Nat.div_le_div_right (Nat.le_succ _)
+          have upper : (t.val+1)/every ≤ (t.val+every)/every :=
+            Nat.div_le_div_right (Nat.add_le_add_left positive t.val)
+          rw [Nat.add_div_right _ positive] at upper
+          have ne : i.val ≠ j.val := fun h => same (Fin.ext h)
+          apply Fin.ext
+          change i.val + 1 = j.val
+          simp only [i,j,index] at ne ⊢
+          omega
+        (frame, s.step j (cast (congrArg s.State advance) next)) }
 
 def fadeOut (s : Scene n) (duration : Duration .video) (to : Color := .black) : Scene n :=
   s.map fun t frame =>

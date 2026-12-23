@@ -28,7 +28,7 @@ def title (picture : Picture) : Scene 175 :=
   let switching : Pixels 320 200 := Display.splitScan 112 (fun _ => 15) (fun _ => 0)
   let bright := (Vector.replicate 256 (Color.gray 62)).set 15 Color.white
   revealTitle.map fun t frame =>
-    if t.val < 33 then ⟨320,200,.replicate _ 0,bright⟩
+    if t.val < 33 then ⟨320,200,.fill 0,bright⟩
     else if t.val == 33 then ⟨320,200,switching,bright⟩
     else frame
 

@@ -143,7 +143,7 @@ private def background (pos : Nat) : Fin 191 :=
   if y < 100 then 0 else if h : y < 200 then ⟨64 + y - 100,by omega⟩
   else if pos == 64099 || pos == 64100 then 190 else 187
 
-private def floor : Page := Vector.ofFn fun i =>
+private def floor : Page := Pixels.ofFn fun i =>
   UInt8.ofNatLT (background i.val).val (by unfold UInt8.size; omega)
 
 /-- On a rejected projection the last two bytes read by the body
@@ -266,7 +266,7 @@ def paint (writer : Writer stores σ) (t : Fin 2450) (cloud : Cloud t.val) :
 
 structure State (steps : Nat) where
   cloud : Cloud steps := .replicate _ {}
-  page : Page := floor
+  page : Memory := ⟨floor⟩
 
 abbrev Timing := Scanout.Timing stores 2442
 
@@ -275,12 +275,12 @@ abbrev Timing := Scanout.Timing stores 2442
 def simulation (timing : Timing) : Scene 2450 :=
   let deadlines := timing ++ Vector.replicate 8 (Sweep.complete (n := stores))
   Scene.indexed (fun t => State t.val) {} fun t state =>
-    let (next,pages) := (paint (scan deadlines[t]) t state.cloud).run ⟨state.page,state.page⟩
-    (⟨320,200,pages.visible,lighting ⟨130+t.val,by omega⟩⟩, ⟨next,pages.memory⟩)
+    let (next,pages) := deadlines[t].run state.page fun w => paint w t state.cloud
+    (⟨320,200,pages.visible.pixels,lighting ⟨130+t.val,by omega⟩⟩, ⟨next,pages.memory⟩)
 
 def scene (timing : Timing) : Scene 2580 :=
   -- The cube's tripled rows persist for two black refreshes.
-  let transfer : Pixels 320 400 := Vector.ofFn fun i =>
+  let transfer : Pixels 320 400 := Pixels.ofFn fun i =>
     floor[320*(i.val/960) + i.val%320]
   let lead : Scene 130 := Scene.draw fun t =>
     if t.val < 2 then ⟨320,400,transfer,.replicate _ .black⟩
