@@ -14,7 +14,7 @@ def visuals : Visuals where
   title := Embedded.title
   glenz := Glenz.scene Embedded.title Embedded.platform Embedded.glassScan
   tunnel := Tunnel.scene Embedded.tunnel Embedded.tunnelScan
-  techno := Techno.scene Embedded.rings Embedded.troll Soundtrack.barPeriod
+  techno := Techno.scene Embedded.rings Embedded.troll.toPicture Soundtrack.barPeriod
   panic := PanicEnd.scene Embedded.troll
   portrait := Embedded.portrait
   plasma := Plasma.scene Embedded.plasma Embedded.plasmaScan

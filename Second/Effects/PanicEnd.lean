@@ -84,17 +84,10 @@ private def squeeze (mem : Memory) (height : Fin 33) : Memory := Id.run do
     out := transfer (transfer out 0 (202*640)) 0 (198*640)
   return out
 
-private inductive Scan where
-  | shifted | doubleStride | halfHeight
-
-private def display (mem : Memory) (mode : Scan) (palette : Palette) : Frame :=
-  let (height,start,stride) := match mode with
-    | .shifted => (400,100,1)
-    | .doubleStride => (400,0,2)
-    | .halfHeight => (200,0,2)
-  let page : Pixels 320 height := Vector.ofFn fun i =>
-    Display.Aperture.read .planar mem (640*(start+i.val/320*stride)+i.val%320)
-  ⟨320,height,page,palette⟩
+private def display (mem : Memory) (palette : Palette) : Frame :=
+  let page : Pixels 320 200 := Vector.ofFn fun i =>
+    mem[1280*(i.val/320)+i.val%320]
+  ⟨320,200,page,palette⟩
 
 /-- One DAC cycle of floor(32 + 31 cos(π a / 20)). The original's
     truncated value of π puts the second zero crossing just below 32. -/
@@ -110,27 +103,36 @@ private def point (colors : Palette) (age : Fin 60) : Frame :=
 private def fade (pal : Palette) (amount : Fin 64) :=
   (pal.map (Color.blend .white (amount.val*2))).set 0 .black
 
-private def collapse (pic : Logo.Picture) (pal : Palette) : Scene 60 :=
-  Scene.stateful (prepare pic) fun t mem => Id.run do
-    if t.val == 0 then return (display mem .shifted ((fade pal 3).set 0 .white),mem)
-    if t.val < 3 then return (display mem .doubleStride (fade pal 20),mem)
+/-- Only the scanned rows have the shifted start address and brightened
+    colors. Select the old palette with bit seven for the retained rows. -/
+private def switching (pic : Logo.BankedPicture) (mem : Memory) (pal : Palette) : Frame :=
+  let bright := (fade pal 3).set 0 .white
+  let colors := bright.extract 0 128 ++ pal.extract 0 128
+  let pixels := Display.lastTallScan
+    (fun i : Fin (320*183) => mem[640*(100+i.val/320)+i.val%320])
+    (fun i => pic.pixels[i] ||| 128)
+  ⟨320,400,pixels,colors⟩
+
+private def collapse (pic : Logo.BankedPicture) (pal : Palette) : Scene 60 :=
+  Scene.stateful (prepare pic.toPicture) fun t mem => Id.run do
+    if t.val == 0 then return (switching pic mem pal,mem)
+    if t.val < 3 then return (display mem (fade pal 20),mem)
     let heights : Vector (Fin 33) 11 := #v[32,26,21,17,14,11,9,7,5,4,3]
     let mut ram := mem
     if h : t.val < 14 then
       let n := heights[t.val-3]
       ram := squeeze ram n
-      let mode := if t.val == 3 then Scan.doubleStride else .halfHeight
-      return (display ram mode (fade pal ⟨63-n.val,by omega⟩),ram)
+      return (display ram (fade pal ⟨63-n.val,by omega⟩),ram)
     else
       let x := 20 + 3*(t.val-14)
       for hi : i in [:4] do
         have : i < 4 := hi.upper
         ram := ram.set (128000+x+i) 0 (by omega)
         ram := ram.set (128320-x-i) 0 (by omega)
-      return (display ram .halfHeight (fade pal 60),ram)
+      return (display ram (fade pal 60),ram)
 
-def scene (pic : Logo.Picture) : Scene 440 :=
-  let pal := colors pic
+def scene (pic : Logo.BankedPicture) : Scene 440 :=
+  let pal := colors pic.toPicture
   let dot := point (fade pal 60)
   collapse pic pal
     |>.seq (.hold 1 (dot 0))

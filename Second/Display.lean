@@ -2,6 +2,18 @@ import Second.Video
 
 namespace Second.Display
 
+/-- A mode change can interrupt a refresh. Staging keeps the unscanned
+    rows of the previous picture until the new mode starts. Only the
+    prefix before the interruption may read from the incoming page. -/
+def splitScan (rows : Fin (h+1)) (incoming : Fin (320*rows.val) → UInt8)
+    (previous : Fin (320*h) → UInt8) : Pixels 320 h :=
+  Vector.ofFn fun i =>
+    if h : i.val < 320*rows.val then incoming ⟨i.val,h⟩ else previous i
+
+/-- In both the landing and the CRT collapse, the 400-line scan stops
+    just before line 183. The following refresh has 200 lines. -/
+def lastTallScan := splitScan (h := 400) 183
+
 /-- In a linear mode the scan address wraps at one 64 KiB segment.
     Interleaving four planes makes four times as many bytes visible. -/
 inductive Aperture where

@@ -3,7 +3,6 @@ import ShowAssets
 import Second.Flight.Render
 import Second.Flight.Schedule
 import Second.Effects.Ice
-import Second.Effects.Credits
 
 namespace Second.City
 open Flight
@@ -14,11 +13,11 @@ private def colors : Palette :=
   let raw := Embedded.cityPalette
   (((raw.set 252 .black).set 253 .white).set 254 .white).set 255 .black
 
-private def bands (pic : Logo.Picture) (page : Fin 2) : Page := Vector.ofFn fun i =>
+private def bands (pic : Logo.Picture) : Page := Vector.ofFn fun i =>
   let x := i.val%320
   let y := i.val/320
   let middle := 68 ≤ x && x ≤ 252
-  if h : y < 25 ∧ x ≥ 256 then pic.pixels[65536*page.val+i.val]'(by omega)
+  if y < 25 && x ≥ 256 then pic.pixels[i.val]
   else if y ≥ 25 && y < 175 then (if middle then 253 else 254)
   else if middle then 252 else 0
 
@@ -44,15 +43,17 @@ private def wide (ice : Pixels 320 400) (first second : Page) : Pixels 320 400 :
 
 private def opening (logo : Logo.Picture) : Scene 295 :=
   let ice := Ice.hold logo
-  let mask := bands ice 0
-  let halfway : Pixels 320 400 := mask ++ ice.pixels.extract 64000 128000
-  let both := wide ice.pixels mask (bands ice 1)
+  let mask := bands ice
+  -- The DAC reaches entry 252 five rows into the scan. Use a spare
+  -- index in the mask for those rows until the fade finishes.
+  let delayed := mask.mapIdx fun i p => if i < 5*320 && p == 252 then 251 else p
   Scene.draw fun t =>
     let age := t.val - 23
     let pal := dissolve ice age
-    if age < 49 then ⟨320,400,ice.pixels,pal⟩
-    else if age ≤ 50 then ⟨320,400,halfway,pal⟩
-    else if age ≤ 52 then ⟨320,400,both,pal⟩
+    -- The ice page stays latched while the two city pages are prepared.
+    if age < 51 then ⟨320,400,ice.pixels,pal⟩
+    else if 68 ≤ age && age ≤ 99 then
+      ⟨320,200,delayed,pal.set 251 (dissolve ice (age-1))[252]⟩
     else ⟨320,200,mask,pal⟩
 
 private def view (i : Fin 1801) : Display.Page .displayed i :=
@@ -91,7 +92,8 @@ private def finalPage := view (pose 3617)
 
 def closing (logo : Logo.Picture) : Scene 630 :=
   Scene.draw fun t =>
-    if h : 627 ≤ t.val then Credits.entry ⟨t.val-627,by omega⟩ else
+    -- The caption is written offscreen while the display is blank.
+    if 627 ≤ t.val then .black 320 400 else
     let pal := Vector.ofFn fun i : Fin 256 =>
       if i.val ≥ 170 then Color.white
       else if t.val ≥ 542 then Color.blend .black (2*(t.val-541)) logo.palette[i]

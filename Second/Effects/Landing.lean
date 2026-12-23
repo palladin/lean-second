@@ -6,28 +6,18 @@ import Second.Flight.Render
 namespace Second.Landing
 open Flight
 
-/-- During the mode switch, the upper half already holds the new page.
-    The lower half is still scanned at the 704-pixel landscape stride.
-    The captured start address wraps after 256 KiB across the four planes.
-    All four palette banks show the same six-bit landscape at this point. -/
+/-- The pad replaces only the scanned prefix of the last tall frame.
+    All four palette banks still show the same six-bit landscape. -/
 private def transfer (old : Pixels 320 400) (pad : Page) : Pixels 320 400 :=
-  Vector.ofFn fun i =>
-    let y := i.val / 320
-    let x := i.val % 320
-    let address := 73248 + 704*y + x
-    if first : i.val < 64000 then pad[i.val] &&& 63
-    else if before : address < Display.Aperture.planar.size then
-      old[i.val + 10*320]'(by change address < 262144 at before; omega)
-    else Display.Aperture.read .planar pad address &&& 63
+  Display.lastTallScan (fun i => pad[i.val] &&& 63) old.get
 
-/-- In the first linear scan the bottom 16 lines still have only plane
-    three enabled. Its leading 16 bytes retain the landscape. -/
+/-- The final plane still holds sixteen landscape bytes on row 185
+    for three refreshes before the landing program finishes copying. -/
 private def firstPage (old : Pixels 320 400) (linear : Page) : Page :=
-  Vector.ofFn fun i =>
-    if i.val < 184*320 then linear[i]
-    else if i.val%4 != 3 then 0
-    else if i.val < 184*320+64 then old[278*320+160+(i.val-184*320)] ||| 192
-    else linear[i]
+  linear.mapIdx fun i p =>
+    if h : 185*320 ≤ i ∧ i < 185*320+64 ∧ i%4 == 3 then
+      old[278*320+160+(i-185*320)] ||| 192
+    else p
 
 /-- The final clear runs in plane order. The last plane survives until
     the next refresh. -/
@@ -46,7 +36,8 @@ def scene (hangar : Animation .landing) (pad : Page) (colors : Palette)
   let schedule := Schedule.scanout 505 16 .pad (Schedule.landing costs)
   Scene.draw fun t =>
     if t.val < 70 then ⟨320,400,horizon,landscape⟩
-    else if t.val < 74 then ⟨320,400,switching,landscape⟩
+    else if t.val == 70 then ⟨320,400,switching,landscape⟩
+    else if t.val < 74 then ⟨320,200,linear,landscape⟩
     else if t.val < 77 then ⟨320,200,first,landscape⟩
     else if t.val < 1049 then ⟨320,200,linear,if t.val < 1032 then landscape else colors⟩
     else if h : t.val < 1554 then

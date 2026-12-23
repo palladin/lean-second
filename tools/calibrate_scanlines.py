@@ -3,7 +3,9 @@
 Run 'lake build frames' first. Install NumPy and put ffmpeg on PATH.
 The offsets below are for the uncut show on DOSBox Staging 0.83.1. From
 a directory containing the retail SECOND.EXE and REALITY.FC, use an empty
-capture directory and select Sound Blaster Pro stereo.
+capture directory and select Sound Blaster Pro stereo. Run SECOND.EXE with
+an empty command tail. Adding 1 changes the initial particle slot, so a
+time shift alone cannot align the resulting fountain with the full show.
 
     dosbox --noprimaryconf --nolocalconf --machine svga_s3 \\
       --set capture_dir=CAPTURE_DIR --set core=normal --set memsize=16 \\

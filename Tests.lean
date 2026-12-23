@@ -693,7 +693,11 @@ private def pageTiming : IO Unit := do
           City.pose 516 == 255 && City.pose 517 == 257 && City.pose 3617 == 1800)
     "city repeats, catch-up and final hold"
   let showCity := visuals.city.frameAt
-  expect ((showCity 73).height == 400 && (showCity 77).height == 200 &&
+  expect ((showCity 73).height == 400 && (showCity 74).height == 200 &&
+          (showCity 73).rgb == (showCity 71).rgb &&
+          (showCity 74).rgb == (showCity 76).rgb &&
+          (showCity 91).palette[251] == Color.white &&
+          (showCity 91).palette[252] == Color.gray 61 &&
           (showCity 3895).palette[255] == Color.black &&
           (showCity 3896).palette[255] == Color.gray 4 &&
           (showCity 3911).palette.toArray.all (· == Color.white))
@@ -756,8 +760,10 @@ private def glassRaster : IO Unit := do
           new[16000] == 10) "Glenz samples span writes in linear address order"
   let s := visuals.glenz
   let transfer := s.frameAt 510
-  expect (transfer.height == 400 && transfer.pixels.toArray.countP (· != 0) == 5120 &&
-          (s.frameAt 513).height == 200) "64 KiB wrap during the video mode change"
+  expect ((s.frameAt 509).height == 400 && transfer.height == 200 &&
+          transfer.pixels.toArray.countP (· != 0) == 2560 &&
+          (s.frameAt 513).rgb == transfer.rgb)
+    "one platform edge for the first four linear scans"
   let hit := s.frameAt 1661
   expect (hit.palette[1] == ⟨2,1,2⟩ && hit.palette[16] == Color.gray 30 &&
           hit.palette[32] == ⟨7,9,19⟩ && hit.pixels.toArray.countP (· != 0) == 22017)
@@ -917,8 +923,14 @@ private def prologue : IO Unit := do
           (frame 2890).pixels.toArray != (frame 2899).pixels.toArray) "nine-tick pan"
   expect ((frame 5537).height == 400 && (frame 5538).rgb == (s.approach.frameAt 0).rgb)
     "landscape to landing palette"
-  expect ((s.approach.frameAt 70).height == 400 && (s.approach.frameAt 74).height == 200)
-    "landscape stride change"
+  let change := s.approach.frameAt 70
+  let horizon := (frame 5538).rgb.data
+  let linear := (s.approach.frameAt 71).rgb.data
+  let endOfScan := 183*320*3
+  expect (change.height == 400 && (s.approach.frameAt 71).height == 200 &&
+          change.rgb.data == linear.extract 0 endOfScan ++ horizon.extract endOfScan horizon.size &&
+          (s.approach.frameAt 73).rgb.data == linear)
+    "the last sky scan keeps the previous picture below the pad"
   let pad := s.approach.frameAt 1049
   let ship := s.approach.frameAt 1120
   let flyby := s.approach.frameAt 1334
@@ -954,29 +966,35 @@ private def cuts : IO Unit := do
   let s := Second.visuals
   let first := s.approach.frameAt 74
   let last := s.approach.frameAt 1553
-  expect (pixel first 3 184 210 && pixel first 63 184 208 && pixel first 64 184 0 &&
+  expect (pixel first 3 185 210 && pixel first 63 185 208 &&
+          (first.rgb.data.extract 0 (320*185*3) ==
+            (s.approach.frameAt 77).rgb.data.extract 0 (320*185*3)) &&
           pixel last 159 97 7 && pixel last 160 97 239)
     "landing plane conversion and the final plane clear"
   let title := (Logo.title s.title).frameAt
-  expect ((title 32).palette[15] == .gray 62 && (title 33).palette[15] == .white &&
-          (title 36).height == 200 && (title 37).height == 400) "title mode switch"
+  expect ((title 32).palette[0] == .gray 62 && (title 33).palette[15] == .white &&
+          pixel (title 33) 319 111 15 && pixel (title 33) 0 112 0 &&
+          (title 33).height == 200 && (title 34).height == 400) "title mode switch"
   let flash := s.techno.frameAt 1258
   expect (pixel flash 2 0 11 && pixel flash 319 199 13 &&
           pixel (s.techno.frameAt 1986) 159 100 11 &&
           (s.techno.frameAt 3406).pixels.toArray.all (· == 0))
     "last ring pan, collapsed bars and CRT handoff"
   let crt := s.panic.frameAt
-  expect (pixel (crt 0) 319 399 56 && pixel (crt 1) 319 399 69 &&
-          (crt 3).height == 400 && pixel (crt 3) 40 84 63 && (crt 4).height == 200)
-    "CRT aperture wraps and split scan"
+  let previous := (s.techno.frameAt 4005).rgb.data
+  let split := crt 0
+  let cut := 183*320*3
+  expect (split.height == 400 && split.rgb.data.extract cut previous.size ==
+            previous.extract cut previous.size &&
+          (crt 1).height == 200 && (crt 1).rgb == (crt 2).rgb &&
+          (crt 3).height == 200 && pixel (crt 3) 40 84 63)
+    "the CRT keeps the old lower rows and palette until the first short scan"
   expect (pixel (crt 60) 160 100 1 && (crt 71).palette[1] == .gray 32 &&
           (crt 91).palette[1] == .gray 31 && (crt 438).palette == Display.mode13)
     "CRT phosphor pulse and reset"
   let entry := (City.closing s.logo).frameAt
-  expect ((entry 627).pixels.toArray.countP (· != 0) == 684 &&
-          (entry 628).pixels.toArray.countP (· != 0) == 1489 &&
-          (entry 629).pixels.toArray.countP (· != 0) == 2249)
-    "odd field of the first caption before the mode switch"
+  for tick in ([627,628,629] : List (Fin 630)) do
+    expect ((entry tick).rgb.data.all (· == 0)) "caption setup stays offscreen"
   let roll := Credits.roll.frameAt
   expect (pixel (roll 2) 325 0 3 && pixel (roll 3) 325 399 3 &&
           pixel (roll 23037) 0 13 7 && pixel (roll 23044) 7 14 7 &&

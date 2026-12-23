@@ -5,6 +5,7 @@ import Second.Effects.Balls
 import Second.Effects.Glenz
 import Second.Effects.City
 import Second.Effects.Credits
+import Second.Effects.Credits
 import Second.Effects.Lens
 import Second.Effects.Scroll
 import Second.Effects.Terrain

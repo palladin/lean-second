@@ -37,7 +37,7 @@ private def contents : String :=
     "namespace Second.Embedded\nopen Audio\n\n",
     Emit.picture "title" title.picture, Emit.picture "logo" logo.picture,
     Emit.platform (platform.data.slice 784 64000) platform.colors,
-    Emit.picture "troll" troll.picture, Emit.picture "ice" ice.picture,
+    Emit.bankedPicture "troll" troll.picture, Emit.picture "ice" ice.picture,
     Tunnel.emit, Tables.emit, Lens.emit, Scroll.emit, Credits.emit,
     Opening.emit, Flight.emit, Timing.emit,
     "namespace Intro\n", Emit.song intro, "end Intro\n",

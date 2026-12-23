@@ -1,10 +1,15 @@
 import Second.Scene
+import Second.Display
 
 namespace Second.Logo
 
 structure Picture where
   pixels : Pixels 320 400
   palette : Palette
+
+/-- The high bit is available to select a second DAC bank on the same scan. -/
+structure BankedPicture extends Picture where
+  low : pixels.toArray.all (· < 128) = true
 
 /-- Nearest-neighbor sampling along a single destination axis. -/
 @[inline] def rescale (size : Nat) (i : Fin length) (pos : 0 < size := by decide) : Fin size :=
@@ -20,10 +25,11 @@ def reveal (picture : Picture) (lead : Nat) : Scene ticks :=
     the title reaches its own palette. -/
 def title (picture : Picture) : Scene 175 :=
   let revealTitle : Scene 175 := reveal picture 42
+  let switching : Pixels 320 200 := Display.splitScan 112 (fun _ => 15) (fun _ => 0)
+  let bright := (Vector.replicate 256 (Color.gray 62)).set 15 Color.white
   revealTitle.map fun t frame =>
-    if t.val < 37 then
-      let light := if t.val < 33 then Color.gray 62 else .white
-      ⟨320,200,.replicate _ 15,.replicate _ light⟩
+    if t.val < 33 then ⟨320,200,.replicate _ 0,bright⟩
+    else if t.val == 33 then ⟨320,200,switching,bright⟩
     else frame
 
 end Second.Logo

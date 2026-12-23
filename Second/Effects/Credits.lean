@@ -5,24 +5,6 @@ namespace Second.Credits
 
 private def cards := Embedded.cards
 
-/-- During setup the 400-line display sees the odd field of the caption
-    at the old page address. The writer visits each glyph column top to
-    bottom. These are its line, column and row at the three retraces. -/
-def entry (tick : Fin 3) : Frame := Id.run do
-  let stops : Vector (Fin 3 × Fin 320 × Fin 16) 3 := #v[(0,166,0),(1,117,11),(2,88,8)]
-  let (line, col, row) := stops[tick]
-  let mut page : Pixels 320 400 := .replicate _ 0
-  for l in List.finRange 3 do
-    let y := 8+21*l.val
-    for x in List.finRange 320 do
-      for k in List.finRange 16 do
-        if l < line || (l == line && (x < col || (x == col && k < row))) then
-          let i := 320*(y+k.val)+x.val
-          -- The next line's clear overwrites the wrapped end of this row.
-          if k.val < 15 && (k.val < 14 || x.val+64 < 320) then
-            page := page.set (67264+i) Embedded.entryText[i] (by omega)
-  return ⟨320,400,page,cards[0].colors⟩
-
 /-- Signed displacement from the resting position. The visible crop
     and the caption's vertical offset both follow the same motion. -/
 private def slide (card : Card) (distance : Int) : Frame := Id.run do

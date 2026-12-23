@@ -66,21 +66,13 @@ private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
     else Color.blend (.gray 30) (4*min 32 (t-1)) title.palette[i]
   ⟨320,400,pixels,colors⟩
 
-/-- While the display still scans 400 lines, the new linear page
-    wraps at the 64 KiB VGA aperture. -/
-private def switching (page : Page) (palette : Palette) : Frame :=
-  let pixels : Pixels 320 400 := Vector.ofFn fun i =>
-    Display.Aperture.read .linear page i.val
-  ⟨320,400,pixels,palette⟩
-
 private def entrance (title : Logo.Picture) (board : Platform) (settled : Page) : Scene 912 :=
   let inherited : Frame := ⟨320,400,title.pixels,title.palette.set 255 .black⟩
-  let transfer := switching (checkerboard board.pixels 0) board.colors
   Scene.draw fun t =>
     if t.val < 462 then inherited
     else if t.val < 509 then wipe title (t.val-462)
     else if t.val == 509 then .black 320 400
-    else if t.val < 513 then transfer
+    -- The first four platform scans already use the 200-line mode.
     else if h : t.val-509 < 177 then
       ⟨320,200,checkerboard board.pixels heights[t.val-509],board.colors⟩
     else ⟨320,200,settled,board.colors⟩

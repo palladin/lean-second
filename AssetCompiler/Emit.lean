@@ -55,6 +55,9 @@ def rows (name : String) (data : Vector (Array α) n) : String := Id.run do
 def picture (name : String) (p : Logo.Picture) : String :=
   s!"def {name} : Logo.Picture := ⟨{pixels p.pixels}, {palette p.palette}⟩\n"
 
+def bankedPicture (name : String) (p : Logo.Picture) : String :=
+  s!"def {name} : Logo.BankedPicture := ⟨⟨{pixels p.pixels}, {palette p.palette}⟩, by native_decide⟩\n"
+
 def platform (image : Bytes (320 * 200)) (colors : Palette) : String :=
   s!"def platform : Platform := ⟨pixels ({bytes image.data}), {palette colors}, by native_decide⟩\n"
 
