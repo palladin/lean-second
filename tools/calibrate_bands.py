@@ -1,7 +1,8 @@
 """Measure scanout from the untimed Lean writers and a local SRAV archive.
 
 Run from the repository root. Standard output contains one row of store
-deadlines per refresh. See PORTS.md for the units of each column.
+deadlines per refresh, with one column per band. Glenz counts changed bytes
+within each band. The other effects use store positions across the whole pass.
 """
 import argparse
 import subprocess
