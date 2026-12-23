@@ -7,19 +7,42 @@ namespace Second.Audio
 -- Maximum step at period 1, in Q16 sample units.
 abbrev Stride := BoundedFixed .sample 16 0 (14317056 * 65536 / (sampleRate : Int))
 
+/-- Hxy remembers the speed and depth independently. Kxy uses the
+    same oscillator while its own parameter controls the volume slide. -/
+structure Vibrato where
+  speed : Fin 16 := 0
+  depth : Fin 16 := 0
+  phase : Fin 64 := 0
+
+private def Vibrato.configure (v : Vibrato) (param : UInt8) : Vibrato :=
+  have := param.toNat_lt
+  let speed : Fin 16 := ⟨param.toNat / 16, by omega⟩
+  let depth : Fin 16 := ⟨param.toNat % 16, by omega⟩
+  { v with speed := if speed == 0 then v.speed else speed
+           depth := if depth == 0 then v.depth else depth }
+
+private def Vibrato.advance (v : Vibrato) : Int × Vibrato :=
+  -- The tracker peak is 255/256. At full positive deflection H81
+  -- adds seven period units, while the negative peak subtracts eight.
+  let wave := (Trig.sin (.ofSteps (16*v.phase.val))).clip (-255) 255
+  let depth := BoundedFixed.constant (u := .scalar) (f := 0) (v.depth.val*8)
+  let bend := ((wave.scale depth).down 0).whole
+  (bend, { v with phase := v.phase + v.speed.castLE (by decide) })
+
 structure Voice where
   sample : Option Sample := none
   cursor : Playhead Nat := .literal 0
   volume : Fin 65 := 0
   note : Nat := 0
   period : Nat := 0
+  bend : Int := 0
   target : Nat := 0
   slide : Nat := 0
   glide : Nat := 0
-  vibrato : Nat := 0
-  phase : Nat := 0
+  vibrato : Vibrato := {}
   repeatParam : UInt8 := 0
   repeatAge : Nat := 0
+  release : Option (Instant .source) := none
   stride : Stride := .ofScaled 0 (by decide) (by decide)
 
 structure Player where
@@ -46,35 +69,62 @@ private def trigger (v : Voice) (event : Cell) : Voice :=
   let volume := (event.volume.or (event.sample.map (·.snd.volume))).getD v.volume
   let base := { v with sample, volume }
   match event.key, sample with
-  | .cut, _ => { base with period := 0, target := 0, volume := 0 }
-  | .play octave tone, some ⟨_, s⟩ =>
+  | .cut, _ => { base with period := 0, target := 0, volume := 0, release := none }
+  | .play octave tone, some ⟨length, s⟩ =>
     let note := 12*octave + tone.val
     let period := tuned note s.c4Rate.val
-    let play (start : Nat) :=
-      { base with cursor := atSample start, note, period, target := period, phase := 0, repeatAge := 0 }
+    let play (start : Fin length) :=
+      { base with cursor := atSample start.val, note, period, target := period, bend := 0,
+                  vibrato.phase := 0, repeatAge := 0, release := none }
+    let first : Fin length := ⟨0,s.nonempty⟩
     match event.effect with
-    | .glide _ => if v.period > 0 then { base with target := period } else play 0
-    | .offset start => play start
-    | _ => play 0
+    | .glide _ =>
+      -- Portamento starts at the audible period, including the last
+      -- vibrato bend. The sample continues as the oscillator resets.
+      if v.period > 0 then
+        { base with period := ((v.period : Int) + v.bend).toNat, target := period, vibrato.phase := 0 }
+      else play first
+    | .offset start =>
+      -- A start past the sample end cuts the voice. Only playback
+      -- that started inside the clip can wrap around its loop.
+      if h : start < length then play ⟨start,h⟩
+      else { base with period := 0, target := 0, volume := 0, release := none }
+    | _ => play first
   | _, _ => base
 
 private def approach (fromPitch target amount : Nat) :=
   if fromPitch < target then min target (fromPitch + amount)
   else max target (fromPitch - amount)
 
-/-- Fine slides change the first tick of a row only. -/
-private def volumeStep (volume : Fin 65) (param tick : Nat) : Fin 65 :=
+/-- Fine slides change the first tick only. A new note can fade in
+    from zero. A slide alone cannot restart a silent DMA voice. -/
+private def volumeStep (volume : Fin 65) (param tick : Nat) (timing : Timing) (key : Key) : Fin 65 :=
   let up := param/16
   let down := param%16
   let value := if down == 15 && up > 0 then volume.val + (if tick == 0 then up else 0)
     else if up == 15 && down > 0 then volume.val - (if tick == 0 then down else 0)
     else if down > 0 then volume.val - down else volume.val + up
-  ⟨min 64 value, by omega⟩
+  match timing with
+  | .dma _ =>
+    let attack := tick == 0 && (key matches .play ..)
+    if volume == 0 && !attack then 0 else ⟨min 63 value, by omega⟩
+  | .continuous => ⟨min 64 value, by omega⟩
 
 private def pitchStep (param tick : Nat) : Nat :=
   if param ≥ 224 then
     if tick == 0 then param%16 * (if param ≥ 240 then 4 else 1) else 0
   else if tick == 0 then 0 else param*4
+
+/-- E/F update the driver's unsigned period word. Only the frequency
+    conversion clamps it to 64–32767. Subsequent slides see the word. -/
+private def slidePeriod (timing : Timing) (up : Bool) (period delta : Nat) : Nat :=
+  match timing with
+  | .dma _ =>
+    let p := period.toUInt16
+    let d := delta.toUInt16
+    (if up then p-d else p+d).toNat
+  | .continuous =>
+    max 1 (min 32767 (if up then period - delta else period + delta))
 
 /-- Qxy retriggers after y tracker ticks. The high nibble specifies
     the change in volume. Restarting preserves the fractional phase. -/
@@ -111,12 +161,31 @@ private def increment (timing : Timing) (period : Nat) : Stride :=
     .ofScaled (14317056 / divisor * 65536 / 0x5277 : Nat)
       (Int.natCast_nonneg _) (by unfold sampleRate; omega)
 
+/-- Qxy rewinds the sample pointer. The driver still releases a one-shot
+    on the first refill after its original run, including the last cell.
+    A loop has no scheduled release. -/
+private def releaseAt (v : Voice) (onset : Instant .source) : Option (Instant .source) := do
+  let ⟨len,clip⟩ ← v.sample
+  guard clip.repeatFrom.isNone
+  let (whole,frac) := v.stride.toNat.split
+  let step := whole.toNat * 65536 + frac.val
+  guard (step != 0)
+  let length : Duration .source := ⟨(len*65536 + step-1)/step⟩
+  return DMA.refillAtOrAfter (onset + length + (32 : Duration .source))
+
+/-- The stereo driver stores volume in six bits before applying a slide.
+    The continuous mixer keeps the module's full 0–64 range. -/
+private def volumeLimit (v : Voice) : Timing → Voice
+  | .dma _ => { v with volume := min 63 v.volume }
+  | .continuous => v
+
 /-- D/E/F share parameter memory. G and H remember their own rates. -/
-def advance (v : Voice) (e : Cell) (tick : Nat) (timing : Timing := .continuous) : Voice := Id.run do
+def advance (v : Voice) (e : Cell) (tick : Nat) (timing : Timing := .continuous)
+    (onset : Instant .source := 0) : Voice := Id.run do
   let start := match e.effect with
     | .delay atTick => atTick
     | _ => 0
-  let triggered := if tick == start then v.trigger e else v
+  let triggered := (if tick == start then v.trigger e else v).volumeLimit timing
   let mut v := match e.effect with
     | .retrigger _ => triggered
     | _ => { triggered with repeatAge := 0 }
@@ -133,31 +202,38 @@ def advance (v : Voice) (e : Cell) (tick : Nat) (timing : Timing := .continuous)
       pitchBend := (tuned (v.note + extra) sample.c4Rate.val : Int) - v.period
   | .volumeSlide amount =>
     let param := reuse amount v.slide
-    let volume := volumeStep v.volume param tick
+    let volume := volumeStep v.volume param tick timing e.key
     v := { v with volume, slide := param }
   | .pitchSlide up amount =>
     if v.period > 0 then
       let param := reuse amount v.slide
       let delta := pitchStep param tick
-      let p := if up then v.period - delta else v.period + delta
-      v := { v with period := max 1 (min 32767 p), slide := param }
+      let sounding := ((v.period : Int) + v.bend).toNat
+      v := { v with period := slidePeriod timing up sounding delta, slide := param }
   | .glide speed =>
     let glide := reuse speed v.glide
     if tick > 0 then v := { v with glide, period := approach v.period v.target (glide*4) }
   | .vibrato _ | .vibratoSlide _ =>
-    let vibrato : Nat := match e.effect with
-      | .vibrato rateDepth => reuse rateDepth v.vibrato
-      | _ => v.vibrato
-    if tick > 0 then
+    -- On the first tick of a continuing vibrato row the driver leaves
+    -- the previous pitch in place. A fresh note loads its own period.
+    if tick == 0 then
+      if let .hold := e.key then pitchBend := v.bend
+    else
+      let oscillator := match e.effect with
+        | .vibrato param => v.vibrato.configure param
+        | _ => v.vibrato
       if let .vibratoSlide amount := e.effect then
         let slide := reuse amount v.slide
-        v := { v with volume := volumeStep v.volume slide tick, slide }
-      let depth := BoundedFixed.constant (u := .scalar) (f := 0) ((vibrato % 16)*8)
-      pitchBend := ((Trig.sin (.ofSteps (v.phase * 16))).scale depth).down 0 |>.whole
-      v := { v with vibrato, phase := (v.phase + vibrato/16) % 64 }
+        v := { v with volume := volumeStep v.volume slide tick timing e.key, slide }
+      let (bend, next) := oscillator.advance
+      pitchBend := bend
+      v := { v with vibrato := next }
   | _ => pure ()
   let period := ((v.period : Int) + pitchBend).toNat
-  return { v with stride := increment timing period }
+  let next := { (v.volumeLimit timing) with bend := pitchBend, stride := increment timing period }
+  match timing, e.key, e.effect, tick with
+  | .dma _, .play .., .retrigger _, 0 => return { next with release := next.releaseAt onset }
+  | _, _, _, _ => return next
 
 private def locate (clip : Clip n) (cursor : Playhead Nat) :
     Option { p : Playhead Nat // (p.down 0).whole < n } :=
@@ -168,16 +244,18 @@ private def locate (clip : Clip n) (cursor : Playhead Nat) :
 
 /-- Render one contiguous piece between tracker events. Only a one-shot
     sample can run out of data before the next event. -/
-private def render (v : Voice) (mixer : Mixer α) (n : Nat) : Voice × Vector α n := Id.run do
+private def render (v : Voice) (mixer : Mixer α) (first : Instant .source) (n : Nat) :
+    Voice × Vector α n := Id.run do
   let mut result := Vector.replicate n mixer.silent
   let some ⟨_, sample⟩ := v.sample | return (v, result)
   let stride := v.stride.toNat
   if stride == .literal 0 then return (v, result)
   let weight := mixer.weight v.volume
   let mut cursor := v.cursor
-  for h : i in [:n] do
+  let active := min n (v.release.elim n (fun stop => (stop.since first).val))
+  for h : i in [:active] do
     let some ⟨pos, valid⟩ := locate sample cursor | break
-    result := result.set i (weight (sample.pcm.get ⟨_, valid⟩))
+    result := result.set i (weight (sample.pcm.get ⟨_, valid⟩)) (Nat.lt_of_lt_of_le h.upper (Nat.min_le_left ..))
     cursor := pos + stride
   return ({ v with cursor }, result)
 
@@ -200,11 +278,12 @@ namespace Player
 
 private def advance (player : Player) (song : Song rowCount) : Player :=
   let t := player.beat
+  let onset := song.sourceBoundary t
   let voices := if h : t.val < song.ticks then
       let beat := song.beats[t.val]
-      Vector.zipWith (fun v e => v.advance e beat.phase.val song.timing) player.voices song.rows[beat.row]
+      Vector.zipWith (fun v e => v.advance e beat.phase.val song.timing onset) player.voices song.rows[beat.row]
     else .replicate _ {}
-  let remaining := (song.sourceBoundary t.next).since (song.sourceBoundary t)
+  let remaining := (song.sourceBoundary t.next).since onset
   { player with voices, beat := t.next, remaining }
 
 /-- Enter a chapter at the same sample as sequential playback. Skipped
@@ -238,7 +317,8 @@ private def mix (player : Player) (song : Song rowCount) (mixer : Mixer α) (len
     if first == count then break
     if p.remaining == 0 then p := p.advance song
     let stop := min count (first + p.remaining.val)
-    let rendered := p.voices.map (·.render mixer (stop - first))
+    let time : Instant .source := ⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩
+    let rendered := p.voices.map (·.render mixer time (stop - first))
     let voices := rendered.map Prod.fst
     let tracks := rendered.map Prod.snd
     for h : i in [:stop - first] do

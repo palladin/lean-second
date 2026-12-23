@@ -34,7 +34,7 @@ inductive Effect where
   | volumeSlide (amount : Nat)
   | pitchSlide (up : Bool) (amount : Nat)
   | glide (speed : Nat)
-  | vibrato (rateDepth : Nat)
+  | vibrato (rateDepth : UInt8)
   | offset (samples : Nat)
   deriving BEq
 

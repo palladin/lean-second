@@ -28,6 +28,17 @@ def rest (first stop : Nat) (ordered : first ≤ stop := by decide) : Score firs
   start _ := {}
   step _ _ _ p := (⟨.replicate _ ⟨0,0⟩⟩, p)
 
+/-- End the sound partway through the final refresh. The block keeps
+    its full duration so a following cue still starts on the same pair. -/
+def finish (score : Score a (last+1)) (played : Fin ((samplesIn ⟨last⟩).val+1)) :
+    Score a (last+1) :=
+  { score with step := fun t lo hi p =>
+      let (block,next) := score.step t lo hi p
+      if t == last then
+        let tail := block.values.mapIdx fun i s => if i < played.val then s else ⟨0,0⟩
+        (⟨tail⟩, next)
+      else (block,next) }
+
 /-- A cut can only occur at a shared endpoint. Enter the new module using
     the same initialization as a direct seek to the cut. -/
 def seq (x : Score a b) (y : Score b c) : Score a c where

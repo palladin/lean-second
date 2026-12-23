@@ -38,6 +38,16 @@ class Picture:
         return image
 
 
+def read_chunk(archive, entry):
+    """Video and stereo PCM share an absolute clock in each SRAV chunk."""
+    data = subprocess.run(["zstd", "-dq"], input=archive.read("chunks/" + entry["file"]),
+                          stdout=subprocess.PIPE, check=True).stdout
+    expected = (0x56415253, 1, entry["second"], entry["firstSample"], entry["samples"], entry["frames"])
+    if HEADER.unpack_from(data) != expected:
+        raise ValueError(f"Unexpected SRAV header in {entry['file']}")
+    return data
+
+
 def recording(archive, first, stop):
     """Keep the original record order, including incomplete scans."""
     chunks = json.loads(archive.read("reference/manifest.json"))["chunks"]
@@ -45,12 +55,9 @@ def recording(archive, first, stop):
         start = entry["firstFrame"] - START
         if start + entry["frames"] <= first or start >= stop:
             continue
-        data = subprocess.run(["zstd", "-dq"], input=archive.read("chunks/" + entry["file"]),
-                              stdout=subprocess.PIPE, check=True).stdout
-        magic, version, second, _, samples, count = HEADER.unpack_from(data)
-        if (magic, version, second, count) != (0x56415253, 1, entry["second"], entry["frames"]):
-            raise ValueError(f"Unexpected SRAV header in {entry['file']}")
-        pos = HEADER.size + samples * 4
+        data = read_chunk(archive, entry)
+        count = entry["frames"]
+        pos = HEADER.size + entry["samples"] * 4
         for tick in range(start, start + count):
             us, w, h, rows, bits, updates = HEADER.unpack_from(data, pos)
             if bits != 8 or not 0 < rows <= h or w == 0:

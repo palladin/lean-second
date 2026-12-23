@@ -1,22 +1,22 @@
 # Second Reality in Lean — finish checklist
 
-**Estimated readiness for 1.0 is 94%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The next steps are to measure the soundtrack against the recording and verify live playback on a real display and audio device.
+**Estimated readiness for 1.0 is 96%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The [soundtrack comparison](PORTS.md#measuring-the-soundtrack) covers both modules and the final fade. The four remaining items concern live playback, performance, packaging and release.
 
 This plan targets a faithful, maintainable Lean port on the current macOS and SDL2 setup. Keep rendering and mixing pure, give effects typed inputs, and keep device I/O in the interpreters. Byte-for-byte proof, cycle-accurate PC emulation and additional platforms are outside this milestone.
 
 ## How the estimate works
 
-The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 92% after the visual corrections at `437f509`. The type review and the new playback checks each add one point. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
+The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 92% after the visual corrections at `437f509` and 94% after the type review and playback checks at `840ae23`. Audio fidelity and timing each add one point. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
 
 | Area | Earned | Weight | Evidence | Open items |
 | --- | ---: | ---: | --- | --- |
 | Show and composition | 20 | 20 | All chapters, five-scene cut and hidden starfield play. Scene boundaries and audio blocks share the indexed timeline. | — |
 | Lean model and assets | 20 | 20 | Build-time asset decoding, typed arithmetic and clipping, bounded scene clocks, page states and checked glass bank ownership. | — |
 | Visual fidelity and scheduling | 25 | 25 | All 68,993 complete pictures and every recorded row of 12 partial scans match in refresh order. All 18 cuts checked. | — |
-| Music and synchronization | 13 | 15 | Both modules play. Chapter audio matches continuous playback. The full show produces 47,259,652 stereo pairs at 48 kHz. | 9–10 |
+| Music and synchronization | 15 | 15 | Both modules and the reprise measured against the recording. The 47,259,652 output pairs preserve chapter audio, module changes and the final cutoff. | — |
 | Regression testing | 10 | 10 | Clean build, malformed input checks, full headless runs, 75 video seeks, chapter audio comparisons and repeatable video measurements. | — |
 | Live player and delivery | 6 | 10 | Local app, controls, chapter selection, snapshot and WAV export exist. SDL smoke tests passed with dummy devices. | 12–15 |
-| **Total** | **94** | **100** | | **6 open** |
+| **Total** | **96** | **100** | | **4 open** |
 
 ## Checklist in recommended order
 
@@ -36,8 +36,8 @@ The weights reflect the importance of each area to this port. The estimate rose 
 
 ### Audio and regression coverage
 
-- [ ] **9. Check tracker and mixer fidelity against the recording.** Compare both modules at a common sample rate with one documented origin. Cover note delays, retriggers, pitch and volume slides, loop boundaries, stereo balance, clipping and resampling. Listen to the largest differences and add small tests for confirmed errors.
-- [ ] **10. Verify music-to-picture timing.** Check the two module restarts, reprise at order 18, jump to order 33, major visual beats, final fade and silence. Measure drift at the beginning, middle and end. Keep the nominal playback clock and recording timestamps explicit.
+- [x] **9. Check tracker and mixer fidelity against the recording.** [Compared](tools/compare_audio.py) 43,419,806 stereo pairs at 44.1 kHz from one origin. Auditioned the largest errors and corrected vibrato, pitch and volume slides, sample offsets, retriggers and buffer timing. [Tests](Tests.lean) cover delays, loops, clipping, panning and resampling.
+- [x] **10. Verify music-to-picture timing.** Measured both restart gaps, the reprise at order 18, the jump to order 33 and the final fade. At 14 audible landmarks the best local alignment was zero whole samples. The recording’s video timestamps gain 8.3 ms by the fade on the nominal 70.086 Hz clock. Final silence begins at the same pair on the comparison clock.
 - [x] **11. Extend [automated checks](Tests.lean).** Compared dimensions, indices and palettes after seeking with sequential playback at each chapter’s first, middle and last tick. This covers both sides of every cut in 57 checks for the full show, 15 for the short cut and three for the starfield. The suite also checks arithmetic, display wrap, scene composition, audio splices and malformed assets without the reference archive.
 
 ### Live playback and delivery

@@ -21,17 +21,44 @@ def pairPeriod (bytes : Duration .dma) (positive : 0 < bytes.val := by decide +k
     (aligned : bytes.val % 2 = 0 := by decide +kernel) : Period .source :=
   ⟨⟨bytes.val / 2⟩, by change 0 < bytes.val / 2; omega⟩
 
-/-- Two bytes make a stereo pair. Tracker events land on a 64-byte
-    cell boundary, including the driver's two-byte guard. -/
-def sourceAt (bytes : Instant .dma) : Instant .source :=
-  ⟨32 * ((bytes.val + 65) / 64)⟩
-
 /-- The captured device consumes 20 kHz pairs through a 44.1 kHz Q14
     mixer. Express that same rate directly on our 48 kHz output clock.
     The reduced ratio is 109221/262144, so Q18 represents it exactly. -/
 abbrev unit := 262144
 abbrev Phase := Fin unit
-def step := (20000 * 16384 / 44100) * 44100 * 16 / sampleRate
+private def sourceStep := 20000 * 16384 / 44100
+def step := sourceStep * 44100 * 16 / sampleRate
+
+/-- In the retail run the first video scan is 2,212 source pairs past
+    the DMA origin. The player and the buffer schedule share this point. -/
+def firstScan : Instant .source := 2212
+
+-- Measured capture cadence in tenths of a nanosecond. The mixer advances
+-- once per guest millisecond, with both rate conversions in Q14.
+private def scanPeriod := 142680645
+private def pairsPerMs := (44100 * 16384 / 1000) * sourceStep
+private def cell := 32
+
+/-- Estimate the first cell of a buffer refill. The phase of the guest
+    timer (80 µs) and queued sound (7.46 ms) come from the recording.
+    Quantize the timer before rounding up to a whole DMA cell. -/
+private def refill (frame : Nat) : Instant .source :=
+  let ms := (frame * scanPeriod + 800000) / 10000000
+  let scale := 1000 * 16384^2
+  let pairs := firstScan.val * scale + (ms * 1000 + 7460) * pairsPerMs
+  ⟨cell * ((pairs + cell*scale - 1) / (cell*scale))⟩
+
+def refillAtOrAfter (t : Instant .source) : Instant .source :=
+  let frame := (t.since firstScan).val * 10000000 * 16384^2 / (scanPeriod * pairsPerMs)
+  let here := refill frame
+  if t.val ≤ here.val then here else refill (frame+1)
+
+/-- The two-byte guard usually pushes events on the edge into the next
+    64-byte cell. At a refill the first cell already sees the new event. -/
+def sourceAt (bytes : Instant .dma) : Instant .source :=
+  let boundary : Instant .source := ⟨cell * ((bytes.val + 1) / 64)⟩
+  if (bytes.val + 1) % 64 < 2 && refillAtOrAfter boundary == boundary then boundary
+  else boundary + (⟨cell⟩ : Duration .source)
 
 def outputAt (pairs : Instant .source) : Instant .output :=
   ⟨pairs.val * unit / step⟩
@@ -53,9 +80,10 @@ theorem position_add (t : Instant .output) (span : Duration .output) :
       let (extra, next) := advance phase span
       (pairs + extra, next) := by
   have phase : (0 : Phase).val = 0 := rfl
+  have rate : step = 109221 := by decide
   refine Prod.ext (congrArg (Instant.mk (clock := .source)) ?_) (Fin.ext ?_) <;>
     simp only [position, advance, Instant.since, Instant.val_add, phase, Instant.val_zero,
-      Fin.val_ofNat, Nat.zero_add, Nat.sub_zero, unit, step, sampleRate] <;> omega
+      Fin.val_ofNat, Nat.zero_add, Nat.sub_zero, unit, rate] <;> omega
 
 /-- Use the same rate for beat-synchronous effects. Keep the ratio
     intact until the final division, even between output samples. -/

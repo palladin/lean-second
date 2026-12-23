@@ -74,13 +74,21 @@ The [clocks](Second/Clock.lean) distinguish video refreshes, tracker ticks, DMA 
 | 7,648–7,652 | Four silent refreshes as Glenz begins |
 | 7,652–33,653 | `MUSIC1.S3M` at 130 BPM |
 | 33,653–33,657 | Four silent refreshes during the transition into the city |
-| 33,657–69,005 | `MUSIC0.S3M` from order 18, including the jump back to order 33, fade and 20 silent refreshes |
+| 33,657–68,928 | `MUSIC0.S3M` from order 18, including the jump back to order 33 |
+| 68,928–68,987 | Fade from 127/128, ending after 242 output pairs of the last block |
+| 68,987–69,005 | 18 complete silent refreshes |
 
 The [tracker](Second/Audio/Player.lean) reads the eight channels in Lean. The opening uses the retail player's 120 BPM override of the 125 BPM file header. The [starfield](Second/Effects/Stars.lean) starts at order 70 of `MUSIC0.S3M`. The short cut uses the continuous sample clock and plays only `MUSIC1.S3M`.
 
 The [mixer](Second/Audio/Mixer.lean) models the stereo Sound Blaster path for the full show and the starfield. It mixes four voices per side, saturates to eight bits and interpolates to 48 kHz. The [DMA clock](Second/Audio/DMA.lean) expresses the recording mixer’s 44.1 kHz rate as a Q18 step on the 48 kHz output clock. Seeking and streaming use the same conversion. The bars use it to pick the first refresh after each group of eight tracker rows. Their period must span a positive, whole number of stereo pairs. At 130 BPM those 24 tracker ticks span 18,456 DMA bytes, or 9,228 pairs.
 
 The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs past the DMA origin. The tracker changes modules after 5,248 and 19,299 ticks of the respective outgoing modules. Each change preserves the unfinished 64-byte buffer cell. Each [cue](Second/Audio/Score.lean) checks that the song covers its interval. The score and video must end at the same tick.
+
+The [driver](Second/Audio/DMA.lean) estimates one buffer refill per captured refresh. Most tracker events round up to the next 32-pair cell with a two-byte guard. At a refill the first cell can already see a write on that edge. The recording’s scan period is approximately 14.2680645 ms. The model rounds the scan time plus 80 µs down to a guest millisecond, adds 7.46 ms of queued sound and rounds up to a cell. It uses Q14 for both the mixer clock and the source step. The two offsets are estimates fitted to audible changes near cell boundaries. The guest’s internal buffer pointers were outside the capture.
+
+The tracker preserves vibrato speed and depth independently. On a continued row the previous pitch lasts through tick zero. Glides and pitch slides start at that audible pitch, while fresh notes reset the bend. An initial offset beyond the sample end cuts the voice. A retrigger rewinds its cursor and keeps the fractional position. On the DMA path a retriggered one-shot still expires at a refill after its original run. Looped instruments keep playing.
+
+The DMA path stores a 16-bit period for pitch slides. It clamps the divisor to 64–32,767 when computing the playback rate. Volume slides start from a six-bit level. A new note can fade in from zero, as five notes in `MUSIC1` do. A slide on its own leaves a silent voice off.
 
 [Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports.
 
@@ -205,6 +213,38 @@ python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part mntscrl |
 python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part rayscrl | cmp - timing/RAYSCRL.txt
 python3 -B tools/calibrate_bands.py ~/Downloads/SRReference.zip --part lnszoom | cmp - timing/LNSZOOM.txt
 ```
+
+## Measuring the soundtrack
+
+Run the [audio comparison](tools/compare_audio.py) from the project root with Python 3, NumPy and the `zstd` command available.
+
+```sh
+python3 -B tools/compare_audio.py ~/Downloads/SRReference.zip
+```
+
+The tool builds the player and exports a full stereo WAV. Pass `--wav show.wav` to reuse an export. Add `--excerpts clips` to save three pairs of one-second clips for listening. The tool selects the largest RMS errors with start times at least three seconds apart.
+
+The recording starts the show at frame 356, 5.102676 seconds into the archive. The nearest stereo pair is 225,028. The tool compares 43,419,806 pairs from there at 44.1 kHz. It linearly interpolates the 48 kHz WAV at absolute positions `i × 160 / 147`, rounding to the nearest 16-bit PCM value. The comparison keeps the original gain and a single time origin across both module changes.
+
+Each cell gives left and right channel results. RMS error uses 16-bit PCM units. The level difference is the player's RMS level relative to the recording in dB.
+
+| Segment | Pearson correlation | RMS error | Level difference (dB) |
+| --- | ---: | ---: | ---: |
+| Opening `MUSIC0` | 0.999576 / 0.999562 | 215.6 / 219.7 | −0.007 / −0.008 |
+| `MUSIC1` | 0.998245 / 0.998938 | 460.1 / 344.1 | −0.030 / −0.019 |
+| `MUSIC0` reprise | 0.999217 / 0.999080 | 386.5 / 398.6 | −0.014 / −0.017 |
+| **Full show** | **0.998966 / 0.999080** | **401.8 / 362.4** | **−0.018 / −0.017** |
+| Full show at `840ae23` | 0.978471 / 0.987141 | 1,834.1 / 1,355.4 | +0.009 / +0.002 |
+
+Both mixes reach −32,768 and +32,512. Across both channels the capture hits these limits 50,775 and 33,438 times. The resampled player hits them 43,360 and 28,625 times. Interpolation can smooth peaks. The largest one-second errors begin at 875, 545 and 690 seconds. Short differences remain around percussion and other sharp attacks.
+
+### Music and picture timing
+
+At all 14 audible landmarks, the best stereo alignment was zero samples. The tool searches ±20 ms around each one-second window and reports the offset without applying it. The four silent refreshes at ticks 7,648 and 33,653 lie inside longer gaps. Both mixes resume at pair 4,825,485 after the first gap. After the second, the player resumes at 21,178,260 and the capture at 21,178,261. Both gap starts agree within one pair.
+
+The reprise starts at order 18. The jump command and the first row of order 33 fall just before refreshes 59,102 and 59,111 respectively. The fade starts at 68,928. Both mixes reach final silence at pair 43,408,072, partway through refresh 68,986.
+
+The recorded picture timestamps run ahead of the nominal 70.086 Hz schedule by 4.049 ms at the reprise, 7.110 ms at the jump and 8.292 ms at the fade. A double interval between scans 68,989 and 68,990 leaves the final scan 5.967 ms late. These measurements cover the exported soundtrack and the recording used to tune the buffer schedule. Live SDL device latency remains unmeasured.
 
 ## Repeating the video comparison
 

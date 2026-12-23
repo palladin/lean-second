@@ -386,6 +386,10 @@ private def checkVisuals : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure Audio.DMA.sourceAt (200 : Instant .source)
 #guard_msgs (drop info) in
+#check_failure Audio.DMA.refillAtOrAfter (12000 : Instant .output)
+#guard_msgs (drop info) in
+#check_failure (Audio.Score.rest 0 1).finish (0 : Fin 686)
+#guard_msgs (drop info) in
 #check_failure Audio.DMA.advance 0 (sampleAt 1)
 #guard_msgs (drop info) in
 #check_failure Audio.DMA.pairPeriod 0
@@ -462,6 +466,9 @@ private def clocks : IO Unit := do
   let start : Audio.DMA := {}
   expect (start.byteAt Soundtrack.intro 1 == 1033 && Audio.DMA.sourceAt 200 == 128)
     "initial DMA countdown and cell rounding"
+  expect (Audio.DMA.sourceAt 5595263 == 2797632 && Audio.DMA.sourceAt 5940544 == 2970272 &&
+          Audio.DMA.sourceAt 5988991 == 2994528)
+    "both guard bytes at a refill and an ordinary cell edge"
   expect (Soundtrack.barPeriod.toDuration == 9228 && Audio.DMA.refreshes 6 == 1 &&
           Audio.DMA.refreshes (Soundtrack.barPeriod.toDuration + 6) == 33)
     "bar flashes follow the tracker tempo"
@@ -518,6 +525,60 @@ private def effects : IO Unit := do
   let looped := head.wrapLoop (3 : Fin 8)
   expect (looped.val.split == (7,19)) "loop with a nonzero start and fractional position"
 
+private def pitchAndLoops : IO Unit := do
+  let clip : Audio.Clip 2 := ⟨⟨ByteArray.mk #[255,0],rfl⟩, some 1, 64, ⟨8363,by decide⟩, by decide⟩
+  let note : Audio.Cell := { key := .play 4 0, sample := some ⟨2,clip⟩ }
+  let start (fx : Audio.Effect) := ({} : Audio.Voice).advance {note with effect := fx} 0
+  let last := start (.offset 1)
+  let past := start (.offset 2)
+  expect (last.cursor.split == (1,0) && last.period > 0 && past.stride.toNat == .literal 0)
+    "only an in-range sample offset can start a loop"
+  let bend (v : Audio.Voice) (param : UInt8) (t : Nat) :=
+    v.advance { effect := .vibrato param } t
+  let v := start .none
+  let rising := bend (bend v 0x81 1) 0 2
+  let held := bend rising 0 0
+  let crest := bend held 0 1
+  let trough := bend {crest with vibrato.phase := 48} 0 2
+  expect (rising.bend == 5 && rising.stride.toNat == held.stride.toNat &&
+          crest.bend == 7 && trough.bend == -8) "vibrato continuity and signed extrema"
+  let deeper := bend crest 3 2
+  let slower := bend deeper 0x20 3
+  expect (deeper.vibrato.phase == 32 && deeper.vibrato.speed == 8 &&
+          slower.vibrato.phase == 34 && slower.vibrato.depth == 3)
+    "vibrato speed and depth have independent memory"
+  let target := {note with key := .play 4 7, effect := .glide 8}
+  let glide := rising.advance target 0
+  let slide := trough.advance { effect := .pitchSlide false 32 } 0
+  expect (glide.period == v.period+5 && glide.vibrato.phase == 0 &&
+          (glide.advance target 1).period == v.period+5-32 && slide.period == v.period-8)
+    "glide and pitch slide depart from the audible period"
+  let fresh := trough.advance { note with effect := .pitchSlide true 1 } 0
+  expect (fresh.period == v.period && fresh.bend == 0) "fresh note clears the previous pitch bend"
+  let down := { note with effect := .volumeSlide 4 }
+  expect ((v.advance down 0 (.dma {})).volume == 59 && (v.advance down 0).volume == 60)
+    "six-bit DMA volume before the first slide"
+  let muted := ({ v with volume := 1 } : Audio.Voice).advance {effect := .volumeSlide 1} 1 (.dma {})
+  expect ((muted.advance {effect := .volumeSlide 48} 0 (.dma {})).volume == 0)
+    "an upward slide alone cannot restart a silent DMA voice"
+  let fadeIn := { note with volume := some 0, effect := .volumeSlide 16 }
+  let attack := muted.advance fadeIn 0 (.dma {})
+  expect (attack.volume == 1 && (attack.advance fadeIn 1 (.dma {})).volume == 2)
+    "a fresh note can fade in from zero on its first tick"
+  let high := ({ v with period := 61 } : Audio.Voice).advance {effect := .pitchSlide true 48} 1 (.dma {})
+  let higher := high.advance {effect := .pitchSlide true 0} 2 (.dma {})
+  expect (high.period == 65405 && higher.period == 65213 &&
+          high.stride.toNat == .literal 1353 && higher.stride.toNat == high.stride.toNat)
+    "period word wraps before frequency clamping and survives F00"
+  let repeatNote := { note with effect := .retrigger 3 }
+  let oneShot := { repeatNote with sample := some ⟨2,{ clip with repeatFrom := none }⟩ }
+  let retrigger (cell : Audio.Cell) := v.advance cell 0 (.dma {}) 9996224
+  let once := retrigger oneShot
+  let again := ({ once with repeatAge := 3 } : Audio.Voice).advance oneShot 1 (.dma {}) 9996256
+  expect (once.release.isSome && once.release == again.release &&
+          (retrigger repeatNote).release.isNone && (again.advance note 0).release.isNone)
+    "a retrigger keeps the one-shot deadline and a new note replaces it"
+
 private def tracker : IO Unit := do
   let song := Embedded.song
   expect (song.rows.size == 5220 && song.ticks == 21052) "tracker schedule"
@@ -541,9 +602,9 @@ private def tracker : IO Unit := do
   let fast : Audio.Voice := { v with repeatAge := 4, cursor := .literal 131091 }
   let quiet := fast.advance { effect := .retrigger 0x74 } 1
   expect (quiet.volume == 8 && quiet.cursor.split == (0,19)) "Q74 volume and phase"
-  let combined := ({ v with vibrato := 129 } : Audio.Voice).advance
+  let combined := ({ v with vibrato := { speed := 8, depth := 1 } } : Audio.Voice).advance
     { effect := .vibratoSlide 1 } 1
-  expect (combined.phase == 8 && combined.volume == 16) "K01 vibrato with volume slide"
+  expect (combined.vibrato.phase == 8 && combined.volume == 16) "K01 vibrato with volume slide"
   expect ((song.boundary 4908).val == shortDemo.timeline.samples.val + 27 &&
           demo.timeline.samples == 47259652) "score coverage"
 
@@ -1007,6 +1068,10 @@ private def reprise : IO Unit := do
   let song := Soundtrack.reprise
   expect (song.rows.size == 3486 && song.ticks == 24774 &&
           song.rows[2589].toArray.any (·.effect == .jump 33)) "MUSIC0 order jump"
+  expect (Soundtrack.mainTrack.boundary 0 == 5246480 && song.boundary 0 == 23056479 &&
+          song.beats[17432].row.val == 2589 && song.boundary 17432 == 40482458 &&
+          song.beats[17438].row.val == 2590 && song.boundary 17438 == 40488449)
+    "module onsets, B33 command and first row after the jump"
   let full := demo
   let pause := Headless.run true (full.play ⟨"restart",33653,4,by decide⟩)
   expect (pause.samples == samplesBetween 33653 33657 && pause.peak == 0) "second restart"
@@ -1018,7 +1083,11 @@ private def reprise : IO Unit := do
   splice full ⟨"jump",59050,400,by decide⟩ 60
   let ending := Headless.run false (full.play ⟨"ending",68805,200,by decide⟩)
   expect (ending.peak > 0 && ending.frames == 200) "final music rows"
-  let silence := Headless.run false (full.play ⟨"fade",68985,20,by decide⟩)
+  let finalBlock := Headless.run true (full.play ⟨"fade",68986,1,by decide⟩)
+  let pcm := finalBlock.pcm.data
+  expect (finalBlock.peak > 0 && (pcm.extract (4*242) pcm.size).data.all (· == 0))
+    "sound stops partway through the final audible block"
+  let silence := Headless.run false (full.play ⟨"silence",68987,18,by decide⟩)
   expect (silence.peak == 0 && silence.last.all (·.rgb.data.all (· == 0))) "silent exit"
 
 private def lineup : IO Unit := do
@@ -1053,6 +1122,7 @@ def main : IO Unit := do
   clocks
   transitions
   effects
+  pitchAndLoops
   tracker
   introMusic
   reprise

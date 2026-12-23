@@ -19,8 +19,8 @@ structure Event where
 abbrev Supported (cmd arg : Nat) :=
   cmd = 0 ∨ (cmd = 1 ∧ 0 < arg ∧ arg < 256) ∨ (cmd = 2 ∧ (arg == 25 || arg == 33) = true) ∨
   (cmd = 3 ∧ arg = 0) ∨ (cmd = 10 ∧ arg = 0x7c) ∨ cmd = 11 ∨
-  cmd = 4 ∨ cmd = 5 ∨ cmd = 6 ∨ cmd = 7 ∨ cmd = 8 ∨ cmd = 15 ∨
-  (cmd = 17 ∧ arg < 256) ∨ (cmd = 19 ∧ 0xd0 < arg ∧ arg < 0xe0)
+  (cmd = 4 ∨ cmd = 5 ∨ cmd = 6 ∨ cmd = 7 ∨ cmd = 15) ∨
+  ((cmd = 8 ∨ cmd = 17) ∧ arg < 256) ∨ (cmd = 19 ∧ 0xd0 < arg ∧ arg < 0xe0)
 
 private def effect (cmd arg : Nat) (valid : Supported cmd arg) : Effect :=
   match cmd with
@@ -32,7 +32,7 @@ private def effect (cmd arg : Nat) (valid : Supported cmd arg) : Effect :=
   | 5 => .pitchSlide false arg
   | 6 => .pitchSlide true arg
   | 7 => .glide arg
-  | 8 => .vibrato arg
+  | 8 => .vibrato (UInt8.ofNatLT arg (by unfold Supported at valid; unfold UInt8.size; omega))
   | 10 => .arpeggio arg.toUInt8
   | 11 => .vibratoSlide arg
   | 15 => .offset (arg * 256)
