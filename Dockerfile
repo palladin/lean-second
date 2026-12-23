@@ -27,6 +27,7 @@ COPY native/ native/
 RUN lake build second
 
 FROM player AS build
+COPY LICENSE ./
 COPY notices/ notices/
 COPY tools/ tools/
 RUN lake run app

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def copy_notices(resources):
+    shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
     for notice in ("FutureCrew-UNLICENSE.txt", "SDL2.txt"):
         shutil.copyfile(ROOT / "notices" / notice, resources / notice)
     lean = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip())

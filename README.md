@@ -53,6 +53,8 @@ lake exe second --part lnszoom --ticks 128 --snapshot portrait.ppm --wav portrai
 
 ## Package and test
 
+The [CI workflow](.github/workflows/ci.yml) builds and tests Linux x86-64 and macOS arm64 on pull requests and pushes to `main`. You can also start it manually. Download the Linux tarball or macOS app ZIP from a successful run in [GitHub Actions](https://github.com/palladin/lean-second/actions/workflows/ci.yml).
+
 With Python 3 installed, `lake run app` checks the standalone player outside the source tree. On Linux x86-64 it creates a tarball in `.lake/build/`. On macOS it uses static SDL2 to build a signed app. Launch it with `open ".lake/build/Second Reality.app"`.
 
 To build the Linux archive from another host, use Docker with Linux amd64 support. The build downloads and checks the pinned Lean release and writes the archive to `build/linux-x86_64/`.
@@ -67,12 +69,8 @@ Run `lake test` for headless checks of all three playback modes and `python3 too
 docker build --platform linux/amd64 --target test --output type=cacheonly .
 ```
 
-## Code and credits
+## Credits
 
-Composing [scenes](Second/Scene.lean) builds the [chapter plan](Second/Show.lean) that also sets the [music cues](Second/Soundtrack.lean). For example, the main track starts four ticks into Glenz. Move the cut and the cue moves with it.
+Original demo, artwork and music by Future Crew.
 
-The [playback program](Second/Playback.lean) can pair a picture and an audio block only when their ticks agree. [SDL](Second/SDL.lean) and [headless export](Second/Headless.lean) interpret that same pure program. [Interpreters can also run together](Second/Program.lean), so one pass can collect sound and check that seeking reproduces the picture.
-
-Some effects draw while VGA is reading the screen. Lean [models each scanline](Second/Scanout.lean) using [timings measured in DOSBox Staging](tools/calibrate_scanlines.py) 0.83.1 at 15,000 cycles. A row can therefore show part of the previous picture.
-
-The original art and music are by Future Crew. See the [original notice](notices/FutureCrew-UNLICENSE.txt), [SDL2 notice](notices/SDL2.txt) and [ports studied](PORTS.md#ports-we-studied).
+[MIT License](LICENSE) · [Future Crew notice](notices/FutureCrew-UNLICENSE.txt) · [SDL2 notice](notices/SDL2.txt) · [Ports we studied](PORTS.md#ports-we-studied)

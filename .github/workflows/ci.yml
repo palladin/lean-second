@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  player:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86-64
+            runner: ubuntu-24.04
+          - platform: macOS arm64
+            runner: macos-15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libsdl2-dev python3 zstd
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install pkgconf sdl2
+
+      - name: Install Lean from lean-toolchain
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+
+      - name: Build the library, player, frame exporter and tests
+        run: lake build Second second frames tests
+
+      - name: Test full, short and hidden playback
+        run: lake test
+
+      - name: Check SDL output and clocks
+        run: python3 -B tools/check_sdl.py
+
+      - name: Package and verify the standalone player
+        run: lake run app
+
+      - name: Prepare the download
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ditto -c -k --keepParent ".lake/build/Second Reality.app" "$RUNNER_TEMP/packages/second-reality-macos-arm64.zip"
+          else
+            cp .lake/build/second-reality-*-linux-x86_64.tar.gz "$RUNNER_TEMP/packages/"
+          fi
+
+      - name: Upload the player
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/packages/*
+          archive: false
+          if-no-files-found: error
