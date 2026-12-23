@@ -116,23 +116,27 @@ abbrev SumFits [Binary α] (x y : Fixed u f α) : Prop :=
     have : phase < period := Nat.mod_lt _ (by omega)
     omega⟩
 
+private def loopPosition (x : Playhead) (start : Fin length) :
+    {p : Playhead // (p.down 0).whole < length} :=
+  if h : (x.down 0).whole < length then ⟨x,h⟩
+  else
+    let wrapped := x.wrapLoop start
+    ⟨wrapped.val,wrapped.property.2⟩
+
+abbrev Positions (length limit : Nat) :=
+  Σ count : Fin (limit+1), Fin count.val → {p : Playhead // (p.down 0).whole < length}
+
 /-- Positions visited before a release or the end of a one-shot. A loop
     is folded only when reading a sample. The next cursor may be one
     stride beyond the last read, even when the instrument changes. -/
 def positions (x step : Playhead) (loopAt : Option (Fin length)) (limit : Nat) :
-    Σ count : Fin (limit+1), Fin count.val → {p : Playhead // (p.down 0).whole < length} :=
+    Positions length limit :=
   if moving : 0 < step.raw then
     match loopAt with
     | some start =>
-      ⟨Fin.last limit, fun i =>
-        let p : Playhead := ⟨x.raw + i.val * step.raw⟩
-        if h : (p.down 0).whole < length then ⟨p,h⟩
-        else
-          let wrapped := p.wrapLoop start
-          ⟨wrapped.val,wrapped.property.2⟩⟩
+      ⟨Fin.last limit, fun i => loopPosition ⟨x.raw + i.val * step.raw⟩ start⟩
     | none =>
-      let remaining := length * 65536 - x.raw
-      let available := (remaining + step.raw - 1) / step.raw
+      let available := (length * 65536 + (step.raw-1) - x.raw) / step.raw
       ⟨⟨min limit available, Nat.lt_succ_of_le (Nat.min_le_left ..)⟩, fun i =>
         ⟨⟨x.raw + i.val * step.raw⟩, by
           have bound : i.val < available := (Nat.lt_min.mp i.isLt).2
@@ -140,9 +144,102 @@ def positions (x step : Playhead) (loopAt : Option (Fin length)) (limit : Nat) :
           change (x.raw + i.val * step.raw) >>> 16 < length
           rw [Nat.shiftRight_eq_div_pow]
           apply (Nat.div_lt_iff_lt_mul (by decide : 0 < 2^16)).2
-          unfold remaining at *
           omega⟩⟩
   else ⟨0, Fin.elim0⟩
+
+/-- Leave the cursor one stride past the final read, without wrapping it
+    into a loop that may no longer be active at the next tracker event. -/
+@[inline] def afterLast (x step : Playhead) (path : Positions length limit) : Playhead :=
+  if h : 0 < path.1.val then (path.2 ⟨path.1.val-1, by omega⟩).val + step else x
+
+def cursorAfter (x step : Playhead) (loopAt : Option (Fin length)) (n : Nat) : Playhead :=
+  x.afterLast step (x.positions step loopAt n)
+
+private theorem eq_of_raw {x y : Playhead} (h : x.raw = y.raw) : x = y :=
+  congrArg (Fixed.mk (u := .sample) (frac := 16)) h
+
+private theorem loopPosition_raw (x : Playhead) (start : Fin length)
+    (h : start.val * 65536 ≤ x.raw) :
+    (x.loopPosition start).val.raw =
+      start.val * 65536 + (x.raw - start.val * 65536) % ((length - start.val) * 65536) := by
+  unfold loopPosition
+  split
+  · rename_i inside
+    change x.raw >>> 16 < length at inside
+    rw [Nat.shiftRight_eq_div_pow] at inside
+    rw [Nat.mod_eq_of_lt (by omega)]
+    exact (Nat.add_sub_of_le h).symm
+  · rfl
+
+-- Folding the loop at the split or only at the last read gives the same phase.
+private theorem loopPosition_add (x : Playhead) (start : Fin length) (d : Nat) :
+    (loopPosition ⟨(x.loopPosition start).val.raw + d⟩ start).val =
+      (loopPosition ⟨x.raw + d⟩ start).val := by
+  by_cases h : start.val * 65536 ≤ x.raw
+  · apply eq_of_raw
+    rw [loopPosition_raw x start h, loopPosition_raw _ start (by dsimp; omega),
+        loopPosition_raw _ start (by dsimp; omega)]
+    simp only [Nat.add_assoc, Nat.add_sub_cancel_left, Nat.sub_add_comm h, Nat.mod_add_mod]
+  · have inside : (x.down 0).whole < length := by
+      change x.raw >>> 16 < length
+      rw [Nat.shiftRight_eq_div_pow]
+      omega
+    simp [loopPosition, inside]
+
+private theorem cursorAfter_oneShot (x step : Playhead) (length n : Nat)
+    (moving : 0 < step.raw) :
+    (x.cursorAfter step (none : Option (Fin length)) n).raw =
+      x.raw + min n ((length * 65536 + (step.raw-1) - x.raw) / step.raw) * step.raw := by
+  unfold cursorAfter
+  rw [positions, dite_eq_left moving]
+  dsimp only [afterLast]
+  split
+  · rename_i h
+    change x.raw + (_ - 1) * step.raw + step.raw = _
+    rw [Nat.add_assoc, ← Nat.succ_mul, Nat.succ_eq_add_one, Nat.sub_add_cancel h]
+  · rename_i h
+    rw [show min n ((length * 65536 + (step.raw-1) - x.raw) / step.raw) = 0 from
+          Nat.eq_zero_of_not_pos h, Nat.zero_mul, Nat.add_zero]
+
+private theorem cursorAfter_loop (x step : Playhead) (start : Fin length) (n : Nat)
+    (moving : 0 < step.raw) :
+    (x.cursorAfter step (some start) (n+1)).raw =
+      (loopPosition ⟨x.raw + n * step.raw⟩ start).val.raw + step.raw := by
+  unfold cursorAfter
+  rw [positions, dite_eq_left moving]
+  rfl
+
+theorem cursorAfter_zero (x step : Playhead) (loopAt : Option (Fin length)) :
+    x.cursorAfter step loopAt 0 = x := by
+  unfold cursorAfter afterLast
+  split
+  · omega
+  · rfl
+
+/-- Splitting a run of source pairs preserves the exact Q16 cursor. -/
+theorem cursorAfter_add (x step : Playhead) (loopAt : Option (Fin length)) (a b : Nat) :
+    (x.cursorAfter step loopAt a).cursorAfter step loopAt b =
+      x.cursorAfter step loopAt (a+b) := by
+  by_cases moving : 0 < step.raw
+  · cases loopAt with
+    | none =>
+      apply eq_of_raw
+      simp only [cursorAfter_oneShot _ step _ _ moving]
+      rw [Nat.sub_add_eq, Nat.mul_comm (min a ..), Nat.sub_mul_div, Nat.mul_comm step.raw,
+        Nat.add_assoc, ← Nat.add_mul]
+      congr 2
+      omega
+    | some start =>
+      cases a with
+      | zero => simp [cursorAfter_zero]
+      | succ a =>
+        cases b with
+        | zero => simp [cursorAfter_zero]
+        | succ b =>
+          apply eq_of_raw
+          simp only [Nat.add_succ, cursorAfter_loop _ step start _ moving, Nat.add_mul,
+            Nat.succ_mul, Nat.add_assoc, loopPosition_add]
+  · simp [cursorAfter, afterLast, positions, moving]
 
 end Fixed
 

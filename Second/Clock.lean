@@ -28,6 +28,9 @@ instance : HAdd (Instant c) (Duration c) (Instant c) :=
     (t + d).val = t.val + d.val := rfl
 @[simp] theorem Instant.val_zero : (0 : Instant c).val = 0 := rfl
 
+theorem Instant.add_assoc (t : Instant c) (a b : Duration c) : t + a + b = t + (a + b) :=
+  congrArg (Instant.mk (clock := c)) (Nat.add_assoc t.val a.val b.val)
+
 def Instant.next (t : Instant c) : Instant c := ⟨t.val+1⟩
 
 /-- Elapsed time is zero until the origin has been reached. -/

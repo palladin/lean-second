@@ -45,11 +45,15 @@ structure Voice where
   release : Option (Instant .source) := none
   stride : Stride := .ofScaled 0 (by decide) (by decide)
 
-structure Player where
+/-- All tracker state lives on the source clock. Only the output resampler
+    needs to carry a fractional position between blocks. -/
+structure Tracker where
   voices : Vector Voice 8 := .replicate _ {}
   beat : Instant .tracker := 0
   remaining : Duration .source := 0
-  phase : DMA.Phase := 0  -- fractional source pair at the next output sample
+
+structure Player extends Tracker where
+  phase : DMA.Phase := 0
 
 namespace Voice
 
@@ -242,21 +246,39 @@ private structure Span (n : Nat) where
   count : Fin (n+1)
   read : Fin count.val → UInt8
 
+private def beforeRelease (release : Option (Instant .source)) (first : Instant .source) (n : Nat) :=
+  min n (release.elim n (fun stop => (stop.since first).val))
+
+private theorem beforeRelease_add (release : Option (Instant .source))
+    (first : Instant .source) (a b : Nat) :
+    beforeRelease release first a + beforeRelease release (first + (⟨a⟩ : Duration .source)) b =
+      beforeRelease release first (a+b) := by
+  cases release <;> simp [beforeRelease, Instant.since] <;> omega
+
 /-- Seeking uses only the endpoint. Mixing also evaluates the samples.
     Both paths obey the same release, end-of-sample and loop rules. -/
 private def span (v : Voice) (first : Instant .source) (n : Nat) : Span n :=
   match v.sample with
   | none => ⟨v, 0, Fin.elim0⟩
   | some ⟨_,clip⟩ =>
-    let limit := min n (v.release.elim n (fun stop => (stop.since first).val))
+    let limit := beforeRelease v.release first n
     let step := v.stride.toNat
-    let ⟨count,atIndex⟩ := v.cursor.positions step clip.repeatFrom limit
-    let next := if h : 0 < count.val then
-        { v with cursor := (atIndex ⟨count.val-1,by omega⟩).val + step }
-      else v
-    ⟨next, count.castLE (Nat.succ_le_succ (Nat.min_le_left ..)), fun i =>
-      let p := atIndex i
+    let path := v.cursor.positions step clip.repeatFrom limit
+    let next := { v with cursor := v.cursor.afterLast step path }
+    ⟨next, path.1.castLE (Nat.succ_le_succ (Nat.min_le_left ..)), fun i =>
+      let p := path.2 i
       clip.pcm.get ⟨_,p.property⟩⟩
+
+private theorem span_zero (v : Voice) (first : Instant .source) :
+    (v.span first 0).next = v := by
+  rcases h : v.sample with _ | ⟨_,clip⟩ <;>
+    simp [span, h, ← Fixed.cursorAfter.eq_def, beforeRelease, Fixed.cursorAfter_zero]
+  rw [← h]
+
+private theorem span_add (v : Voice) (first : Instant .source) (a b : Nat) :
+    ((v.span first a).next.span (first + (⟨a⟩ : Duration .source)) b).next = (v.span first (a+b)).next := by
+  rcases h : v.sample with _ | ⟨_,clip⟩ <;>
+    simp only [span, h, ← Fixed.cursorAfter.eq_def, Fixed.cursorAfter_add, beforeRelease_add]
 
 private def Span.render (piece : Span n) (mixer : Mixer α) : Vector α n := Id.run do
   let weight := mixer.weight piece.next.volume
@@ -281,10 +303,10 @@ def Song.boundary (song : Song rowCount) (tick : Instant .tracker) : Instant .ou
 
 def Song.endTime (song : Song rowCount) := song.boundary ⟨song.ticks⟩
 
-namespace Player
+namespace Tracker
 
-private def advance (player : Player) (song : Song rowCount) (more : player.beat.val < song.ticks) :
-    Player :=
+private def advance (player : Tracker) (song : Song rowCount) (more : player.beat.val < song.ticks) :
+    Tracker :=
   let t := player.beat
   let onset := song.sourceBoundary t
   let beat := song.beats[t.val]
@@ -293,28 +315,139 @@ private def advance (player : Player) (song : Song rowCount) (more : player.beat
   let remaining := (song.sourceBoundary t.next).since onset
   { player with voices, beat := t.next, remaining }
 
-/-- Traverse the current span and at most one more per tracker event.
-    Events at the same source sample all run before that sample is heard.
-    Only the observer decides whether to evaluate the PCM reads. -/
-@[inline] private def walk (player : Player) (song : Song rowCount) (n : Nat) (initial : σ)
-    (observe : {size : Nat} → (offset : Nat) → offset + size ≤ n →
-      Vector (Voice.Span size) 8 → σ → σ) : σ × Player := Id.run do
-  let mut out := initial
-  let mut p := player
-  let mut offset : Fin (n+1) := 0
-  for _ in [:song.ticks - player.beat.val + 1] do
-    if offset.val == n then break
-    if p.remaining == 0 then
-      if more : p.beat.val < song.ticks then p := p.advance song more
-      else break
-    let size := min (n - offset.val) p.remaining.val
-    have fits : offset.val + size ≤ n := by omega
-    let first := (song.sourceBoundary p.beat).val - p.remaining.val
-    let pieces := p.voices.map (·.span ⟨first⟩ size)
-    out := observe offset.val fits pieces out
-    p := { p with voices := pieces.map Voice.Span.next, remaining := ⟨p.remaining.val - size⟩ }
-    offset := ⟨_,Nat.lt_succ_of_le fits⟩
-  return (out, p)
+private def chunk (p : Tracker) (song : Song rows) (n : Nat) : Vector (Voice.Span n) 8 × Tracker :=
+  let first : Instant .source := ⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩
+  let pieces := p.voices.map (·.span first n)
+  (pieces, { p with voices := pieces.map Voice.Span.next, remaining := ⟨p.remaining.val - n⟩ })
+
+private theorem chunk_zero (p : Tracker) (song : Song rows) : (p.chunk song 0).2 = p := by
+  simp only [chunk, Vector.map_map, Function.comp_def, Voice.span_zero, Vector.map_id',
+    Nat.sub_zero]
+
+private theorem chunk_add (p : Tracker) (song : Song rows) (a b : Nat)
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) (fits : a ≤ p.remaining.val) :
+    ((p.chunk song a).2.chunk song b).2 = (p.chunk song (a+b)).2 := by
+  let first : Instant .source := ⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩
+  have shift : (⟨(song.sourceBoundary p.beat).val - (p.remaining.val - a)⟩ : Instant .source) =
+      first + (⟨a⟩ : Duration .source) := by
+    change Instant.mk _ = Instant.mk (_ + a)
+    congr 1
+    dsimp [first]
+    omega
+  simp only [chunk, Vector.map_map, Function.comp_def, shift, first, Voice.span_add, Nat.sub_add_eq]
+
+private abbrev Observer (total : Nat) (σ : Type) :=
+  {size : Nat} → (offset : Nat) → offset + size ≤ total → Vector (Voice.Span size) 8 → σ → σ
+
+/-- Consume the current span, advancing the tracker only if more samples
+    were requested. Even a zero-length event consumes a tracker tick. -/
+@[specialize] private def walk (p : Tracker) (song : Song rows) (n : Nat) (out : σ)
+    (observe : Observer total σ) (fits : n ≤ total) : σ × Tracker :=
+  let size := min n p.remaining.val
+  let part := p.chunk song size
+  let result := observe (total-n) (by omega) part.1 out
+  if h : p.remaining.val < n ∧ p.beat.val < song.ticks then
+    walk (part.2.advance song h.2) song (n - p.remaining.val) result observe (by omega)
+  else (result, part.2)
+termination_by song.ticks - p.beat.val
+decreasing_by simp only [advance, Instant.next, chunk]; omega
+
+/-- The observer may mix samples or discard them, but cannot influence
+    which tracker events run or where the voices end up. -/
+private theorem walk_state {p : Tracker} {song : Song rows} {n : Nat} {x : σ} {y : τ}
+    {f : Observer m σ} {g : Observer k τ} {hm : n ≤ m} {hk : n ≤ k} :
+    (p.walk song n x f hm).2 = (p.walk song n y g hk).2 := by
+  conv => lhs; rw [walk]
+  conv => rhs; rw [walk]
+  dsimp only
+  split
+  · exact walk_state
+  · rfl
+termination_by song.ticks - p.beat.val
+decreasing_by simp only [advance, Instant.next, chunk]; omega
+
+private def skip (p : Tracker) (song : Song rows) (n : Nat) :=
+  (p.walk song n () (fun _ _ _ _ => ()) (Nat.le_refl n)).2
+
+private theorem skip_within (p : Tracker) (song : Song rows) {n : Nat} (h : n ≤ p.remaining.val) :
+    p.skip song n = (p.chunk song n).2 := by
+  unfold skip
+  rw [walk]
+  simp [Nat.not_lt_of_ge h]
+  rw [Nat.min_eq_left h]
+
+private def resume (p : Tracker) (song : Song rows) (n : Nat) : Tracker :=
+  if more : p.beat.val < song.ticks then (p.advance song more).skip song n else p
+
+private theorem skip_past (p : Tracker) (song : Song rows) {n : Nat} (h : p.remaining.val < n) :
+    p.skip song n = (p.chunk song p.remaining.val).2.resume song (n - p.remaining.val) := by
+  unfold resume skip
+  rw [walk]
+  simp only [h, true_and]
+  split <;> rw [Nat.min_eq_right (Nat.le_of_lt h)]
+  · rw [dite_eq_left (by assumption)]
+    exact walk_state
+  · rw [dite_eq_right (by assumption)]
+
+private theorem skip_end (p : Tracker) (song : Song rows) (n : Nat)
+    (empty : p.remaining.val = 0) (done : ¬ p.beat.val < song.ticks) :
+    p.skip song n = p := by
+  unfold skip
+  rw [walk]
+  simp only [done, and_false, ↓reduceDIte]
+  rw [empty, Nat.min_zero, chunk_zero]
+
+/-- A split either falls in the pending span or moves past one tracker
+    event. The latter case also covers multiple events at one sample. -/
+private theorem skip_add (p : Tracker) (song : Song rows) (a b : Nat)
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
+    (p.skip song a).skip song b = p.skip song (a+b) := by
+  by_cases fits : a ≤ p.remaining.val
+  · rw [skip_within p song fits]
+    have left : (p.chunk song a).2.remaining.val = p.remaining.val - a := rfl
+    by_cases both : a + b ≤ p.remaining.val
+    · rw [skip_within _ song (n := b) (by omega), skip_within _ song both, chunk_add _ _ _ _ valid fits]
+    · rw [skip_past _ song (n := b) (by omega), skip_past p song (by omega),
+          left, chunk_add _ _ _ _ valid fits, Nat.add_sub_of_le fits,
+          show b - (p.remaining.val - a) = a + b - p.remaining.val by omega]
+  · have past : p.remaining.val < a := by omega
+    rw [skip_past p song past, skip_past p song (by omega), Nat.sub_add_comm (Nat.le_of_lt past)]
+    unfold resume
+    split
+    · exact skip_add _ song _ _ (by simp only [advance, Instant.since]; omega)
+    · apply skip_end
+      · simp [chunk]
+      · assumption
+termination_by song.ticks - p.beat.val
+decreasing_by
+  have more : p.beat.val < song.ticks := by assumption
+  simp only [advance, Instant.next, chunk]
+  omega
+
+private def mix (player : Tracker) (song : Song rowCount) (mixer : Mixer α) (length : Duration .source) :
+    Vector Stereo length.val × Tracker :=
+  player.walk song length.val (.replicate _ ⟨0,0⟩) (fun {size} offset fits pieces output => Id.run do
+    let tracks := pieces.map (·.render mixer)
+    let mut out := output
+    for h : i in [:size] do
+      let sample := mixer.combine tracks ⟨i,h.upper⟩
+      out := out.set (offset+i) sample (by have : i < size := h.upper; omega)
+    return out) (Nat.le_refl _)
+
+private def initial (song : Song rows) : Tracker :=
+  { remaining := (song.sourceBoundary 0).since 0 }
+
+/-- Skipping a prefix and mixing the rest has the same endpoint as
+    walking the entire interval, for any mixer and any sample count. -/
+private theorem mix_skip (song : Song rows) (mixer : Mixer α) (a : Nat) (b : Duration .source) :
+    (((initial song).skip song a).mix song mixer b).2 =
+      (initial song).skip song (a + b.val) := by
+  rw [← skip_add _ _ a b.val (by simp [initial, Instant.since])]
+  exact walk_state
+
+end Tracker
+
+namespace Player
 
 /-- Enter a chapter at the same sample as sequential playback. Skipped
     voices advance arithmetically without reading or mixing their PCM. -/
@@ -322,36 +455,48 @@ def seek (song : Song rowCount) (sample : Instant .output) : Player :=
   let (position,phase) : Instant .source × DMA.Phase := match song.timing with
     | .continuous => (⟨sample.val⟩,0)
     | .dma _ => DMA.position sample
-  let start : Player := { remaining := (song.sourceBoundary 0).since 0, phase }
-  (start.walk song position.val () (fun _ _ _ _ => ())).2
-
-private def mix (player : Player) (song : Song rowCount) (mixer : Mixer α) (length : Duration .source) :
-    Vector Stereo length.val × Player :=
-  player.walk song length.val (.replicate _ ⟨0,0⟩) fun {size} offset fits pieces output => Id.run do
-    let tracks := pieces.map (·.render mixer)
-    let mut out := output
-    for h : i in [:size] do
-      let sample := mixer.combine tracks ⟨i,h.upper⟩
-      out := out.set (offset+i) sample (by have : i < size := h.upper; omega)
-    return out
+  ⟨(Tracker.initial song).skip song position.val, phase⟩
 
 /-- Interpolation can read across the next block boundary. Preview two
     pairs from the next state without consuming them. Seeking reconstructs
     the same fractional position from the absolute output sample. -/
-def render (player : Player) (song : Song rowCount) (tick : Instant .video) (gain : Fade := .ofScaled 128) :
-    Block tick.val × Player :=
-  let count := samplesIn tick
+def stream (player : Player) (song : Song rowCount) (count : Duration .output)
+    (gain : Fade := .ofScaled 128) : Vector Stereo count.val × Player :=
   match song.timing with
   | .continuous =>
     let (out,next) := player.mix song (Mixer.continuous gain) ⟨count.val⟩
-    (⟨out⟩,next)
+    (out, ⟨next, player.phase⟩)
   | .dma _ =>
     let mixer := Mixer.dma gain
     let advanceBy := DMA.advance player.phase count
     let (pcm,next) := player.mix song mixer advanceBy.1
     let (ahead,_) := next.mix song mixer 2
     let out := Mixer.resample count player.phase (pcm ++ ahead)
-    (⟨out⟩,{ next with phase := advanceBy.2 })
+    (out, ⟨next, advanceBy.2⟩)
+
+/-- Streaming any number of output pairs from a seek reaches the exact
+    player at their sum, including all voices and the fractional phase. -/
+theorem stream_seek (song : Song rows) (a : Instant .output) (b : Duration .output) (gain : Fade) :
+    ((seek song a).stream song b gain).2 = seek song (a + b) := by
+  cases h : song.timing <;>
+    simp only [stream, seek, h, DMA.position_add, Instant.val_add, Tracker.mix_skip]
+
+/-- The playback state is independent of the output buffer boundaries. -/
+theorem stream_add (song : Song rows) (start : Instant .output) (a b : Duration .output)
+    (gain : Fade) :
+    ((seek song start).stream song (a+b) gain).2 =
+      (((seek song start).stream song a gain).2.stream song b gain).2 := by
+  simp only [stream_seek, Instant.add_assoc]
+
+@[inline] def render (player : Player) (song : Song rowCount) (tick : Instant .video)
+    (gain : Fade := .ofScaled 128) : Block tick.val × Player :=
+  let (out,next) := player.stream song (samplesIn tick) gain
+  (⟨out⟩, next)
+
+theorem render_seek (song : Song rows) (sample : Instant .output) (tick : Instant .video)
+    (gain : Fade) :
+    ((seek song sample).render song tick gain).2 = seek song (sample + samplesIn tick) :=
+  stream_seek song sample (samplesIn tick) gain
 
 end Player
 end Second.Audio

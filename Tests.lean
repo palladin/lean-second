@@ -695,7 +695,20 @@ private def dense := Song.ofRows
     some 0, 64, ⟨8363, by decide⟩, by decide⟩⟩}]
   ⟨3000,by decide⟩ ⟨240000,by decide⟩ 3000 (by native_decide)
 
+-- The endpoint is proved by Player.stream_seek. Also check the PCM on
+-- both sides of a split, including the DMA interpolator's lookahead.
+private def splitStream (song : Song rows) (a b : Duration .output) : IO Unit := do
+  let start := Player.seek song 1
+  let (left, next) := start.stream song a
+  let right := (next.stream song b).1
+  let together := (start.stream song (a+b)).1
+  expect (together == left ++ right) s!"PCM split after {a} output pairs"
+
 def run : IO Unit := do
+  splitStream dense 0 97
+  splitStream effects 959 4097
+  splitStream (effects.onDMA {}) 306 4097
+  splitStream (effects.onDMA {}) 4097 0
   let fast := Score.cue 0 2 dense (_covers := by native_decide)
   splices fast
   let block := ((fast.seek 0 ⟨by decide,by decide⟩).render (by decide)).1
