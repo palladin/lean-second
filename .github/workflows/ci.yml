@@ -75,7 +75,7 @@ jobs:
           mkdir "$RUNNER_TEMP/packages"
           if [[ "$RUNNER_OS" == macOS ]]; then
             app=".lake/build/Second Reality.app"
-            lipo -verify_arch arm64 "$app/Contents/MacOS/second"
+            lipo "$app/Contents/MacOS/second" -verify_arch arm64
             minimum=$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")
             test "$minimum" = "$MACOSX_DEPLOYMENT_TARGET"
             ditto -c -k --keepParent "$app" "$RUNNER_TEMP/packages/second-reality-macos-arm64.zip"
