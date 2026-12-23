@@ -14,13 +14,13 @@ private def capture (sink : IO.FS.Stream) : Interpreter IO (Progress n) where
     sink.write ⟨frame.pixels.toArray⟩
     return clock.advance block
 
-/-- Record stores in the requested bands before applying any deadline.
+/-- Record stores across the entire page before applying any deadline.
     Each record has a little-endian store position, address and color. -/
-private def record (n : Nat) (_ : n ≤ 65536 := by decide) (bands : Fin 5 := 1) :
+private def record (n : Nat) (_ : n ≤ 65536 := by decide) :
     Scanout.Writer n ByteArray where
   put k i color bytes :=
     let word (buf : ByteArray) (v : Nat) := (buf.push v.toUInt8).push (v / 256).toUInt8
-    if i.val < 320*50*bands.val then (word (word bytes k.val) i.val).push color else bytes
+    (word (word bytes k.val) i.val).push color
 
 private def send (out : IO.FS.Stream) (bytes : ByteArray) : IO Unit := do
   out.putStr s!"{bytes.size}\n"
@@ -35,9 +35,12 @@ private def particleStores (out : IO.FS.Stream) : IO Unit := do
       let (next,bytes) := (Balls.paint (record Balls.stores) ⟨i,by omega⟩ cloud).run .empty
       send out bytes
       loop (i+1) next n (by omega)
-  loop 0 (.replicate _ {}) 2442 (by decide)
+  let start : Balls.State 0 := {}
+  out.write ⟨start.page.toArray⟩
+  loop 0 start.cloud 2442 (by decide)
 
 private def tunnelStores (out : IO.FS.Stream) : IO Unit := do
+  out.write ⟨Array.replicate 64000 0⟩
   let mut history := Tunnel.initial
   for h : i in [:1061] do
     let (next,bytes) := (Tunnel.paint (record Tunnel.stores) Embedded.tunnel ⟨i,h.upper⟩ history).run .empty
@@ -52,7 +55,7 @@ private def lensStores (out : IO.FS.Stream) : IO Unit := do
     send out ((Lens.paint portrait source i (record Lens.stores)).run .empty).2
 
 private def scrollStores (out : IO.FS.Stream) (l : Scroll.Layout) (art : Scroll.Art l) : IO Unit := do
-  let writer := record l.stores (by unfold Scroll.Layout.stores; split <;> decide) 2
+  let writer := record l.stores (by unfold Scroll.Layout.stores; split <;> decide)
   out.write ⟨art.back.toArray⟩
   for i in List.finRange l.draws do
     send out ((Scroll.paint art i writer).run .empty).2

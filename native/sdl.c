@@ -52,7 +52,12 @@ LEAN_EXPORT lean_obj_res second_open(uint32_t hz, uint32_t reserve_pairs, uint8_
     window = SDL_CreateWindow("Second Reality  /  Lean", SDL_WINDOWPOS_CENTERED,
                               SDL_WINDOWPOS_CENTERED, 960, 720, flags);
     if (!window) goto fail;
-    renderer = SDL_CreateRenderer(window, -1, 0);
+    // The emulated beam is already in the picture. Avoid another tear
+    // when the host swaps buffers. The audio and silent clocks still
+    // advance at the demo rate even on a slower display.
+    renderer = SDL_CreateRenderer(window, -1,
+                                  SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
     if (!renderer) goto fail;
     if (!mute) {
         SDL_AudioSpec spec = {0};

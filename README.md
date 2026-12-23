@@ -42,4 +42,6 @@ Run `lake test` for headless checks of all three playback modes.
 
 [Scenes](Second/Scene.lean) and [audio scores](Second/Audio/Score.lean) share a typed timeline. The [playback program](Second/Playback.lean) pairs each picture with its exact audio block. [SDL](Second/SDL.lean) and [headless export](Second/Headless.lean) interpret the same pure program.
 
+Some effects draw while VGA is reading the screen. Lean [models each scanline](Second/Scanout.lean) using [timings measured in DOSBox Staging](tools/calibrate_scanlines.py) 0.83.1 at 15,000 cycles. A row can therefore show part of the previous picture.
+
 The original art and music are by Future Crew. See the [original notice](notices/FutureCrew-UNLICENSE.txt), [SDL2 notice](notices/SDL2.txt) and [ports studied](PORTS.md#ports-we-studied).

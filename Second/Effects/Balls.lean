@@ -9,8 +9,8 @@ open Scanout
 
 abbrev stores := 512 * 8
 
-abbrev Coordinate := BoundedFixed .world 4 (-16384) 16383
-abbrev Height := BoundedFixed .world 4 (-32768) 32767
+abbrev Coordinate := BoundedFixed .world 4 (-32768) 32767
+abbrev Height := Coordinate
 abbrev Gravity := BoundedFixed .velocity 4 0 3
 
 /-- Launch speed is at most 300. Only gravity can increase its magnitude. -/
@@ -48,28 +48,39 @@ private def emissionOrder : StateM UInt32 (Vector (Fin 512) 512) := do
     order := order.swap (a.val % 512) (b.val % 512)
   return order
 
-private abbrev Radius := BoundedFixed .world 4 (-14080) 14080
+/-- The retail emitter reads an uninitialised cursor before reducing
+    it modulo 512. In the Staging run that first record aliases the
+    sine table. Model just its four signed writes, local to this scene. -/
+private def sine (a : Angle) : BoundedFixed .scalar 8 (-19440) 256 :=
+  match a.phase.val with
+  | 427 | 429 | 434 => .ofScaled 0
+  | 428 => .ofScaled (-19440)
+  | _ => (Trig.sin a).widen _ _
 
-private def wave (radius : Radius) (phase : Trig.Sine) : Coordinate :=
-  ((radius.scale phase).down 4).widen (-16384) 16383
+private def cosine (a : Angle) := sine (a + .literal 256)
 
-private def orbit (angle : Angle) (radius : Radius) (y : Height) (vy : Speed 0) : Launch :=
-  ⟨wave radius (Trig.cos angle), y, wave radius (Trig.sin angle), vy⟩
+private def wave (radius : BoundedFixed .world 4 lo hi)
+    (phase : BoundedFixed .scalar 8 (-19440) 256) : Coordinate :=
+  ((radius.scale phase).down 4).wrap16
+
+private def orbit (angle : Angle) (radius : BoundedFixed .world 4 lo hi)
+    (y : Height) (vy : Speed 0) : Launch :=
+  ⟨wave radius (cosine angle), y, wave radius (sine angle), vy⟩
 
 private def sweep (t : Fin 499) : Launch :=
   let height : BoundedFixed .world 4 4000 22000 := .ofScaled (max 4000 (22000 - t.val*100) : Nat)
   let amplitude := BoundedFixed.constant (u := .world) (f := 4) 2560
-  let vertical := (amplitude.scale (Trig.cos (.ofSteps (t.val*13)))).down 4
-  let axis (rate : Nat) := wave (.ofScaled 10240) (Trig.sin (.ofSteps (t.val*rate)))
-  ⟨axis 11, (vertical.sub height).widen (-32768) 32767, axis 17, .ofScaled 0⟩
+  let vertical := (amplitude.scale (cosine (.ofSteps (t.val*13)))).down 4
+  let axis (rate : Nat) := wave (.constant 10240) (sine (.ofSteps (t.val*rate)))
+  ⟨axis 11, (vertical.sub height).wrap16, axis 17, .ofScaled 0⟩
 
 private def ring (t : Fin 400) : Launch :=
-  orbit (.ofSteps (t.val*15)) (.ofScaled 14080) (.ofScaled 4000) (.ofScaled (-260))
+  orbit (.ofSteps (t.val*15)) (.constant 14080) (.ofScaled 4000) (.ofScaled (-260))
 
 private def vortex (t : Fin 800) : Launch :=
   let peak := BoundedFixed.constant (u := .world) (f := 0) 32
-  let r := (peak.scale (Trig.sin (.ofSteps (900+t.val)))).trunc
-  let radius := (r.scale (BoundedFixed.constant (f := 4) 256)).widen (-14080) 14080
+  let r := (peak.scale (sine (.ofSteps (900+t.val)))).trunc
+  let radius := r.scale (BoundedFixed.constant (f := 4) 256)
   orbit (.ofSteps ((400+t.val)*66)) radius (.ofScaled 8000) (.ofScaled (-300))
 
 private def scatter : StateM UInt32 Launch := do
@@ -85,8 +96,9 @@ private def launches : Vector (Fin 512 × Launch) 2359 :=
   let (slots, seed) := emissionOrder.run 1
   let spray : Vector Launch 660 := (Vector.ofFnM fun _ => scatter).run' (Nat.repeat nextSeed 1000 seed)
   let path := Vector.ofFn sweep ++ Vector.ofFn ring ++ Vector.ofFn vortex ++ spray
-  -- The retail loop enters the shuffled array at position 189.
-  path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (189+i)), p)
+  -- Launch zero leaves the identical starting particles untouched.
+  -- The next launch uses position 76 in the shuffled array.
+  path.mapIdx fun i p => (slots.get (Fin.ofNat 512 (75+i)), p)
 
 private def inject (cloud : Cloud n) : Cloud n :=
   if h : n < 2359 then
@@ -105,14 +117,12 @@ private def bounce (p : Motion n) (gravity : Gravity) : Motion (n+1) :=
       (by unfold BoundedFixed.productLo; omega) (by unfold BoundedFixed.productHi; omega)
     { p with y := (y.add rebound.displacement).wrap16, vy := rebound }
 
--- Each rotated term has magnitude at most 4096 at Q2. The camera is
--- far enough away that even their difference leaves a positive depth.
-private abbrev Depth := BoundedFixed .world 2 (9000 - 8192) (9000 + 8192)
-private abbrev Axis := BoundedFixed .world 10 (-(9 * 2^18)) (9 * 2^18)
+private abbrev Depth := BoundedFixed .world 2 1 (9000 + 16384)
+private abbrev Axis := BoundedFixed .world 10 (-(9 * 2^19)) (9 * 2^19)
 
 /-- Quantize each depth term separately, but retain the full product
     precision of the horizontal sum until after rotation. -/
-private def rotate (p : Particle n) (c s : Trig.Rotation) : Axis × Depth :=
+private def rotate (p : Particle n) (c s : Trig.Rotation) : Axis × BoundedFixed .world 2 (9000-16384) (9000+16384) :=
   let (x, z) := (p.x, p.z)
   let origin := BoundedFixed.constant (u := .world) (f := 2) 9000
   let depth := (origin.add ((z.scale c).down 2)).sub ((x.scale s).down 2)
@@ -126,10 +136,12 @@ private def screen (center : Int) (axis : BoundedFixed .world 10 lo hi) (depth :
   center + offset.trunc.whole
 
 /-- The drawing routine also reads the word under a clipped sprite.
-    Beyond the visible floor the capture is consistent with 0xBB fill. -/
-private def background (pos : Nat) : Fin 188 :=
+    Two reads beyond the floor affect visible erases in Staging.
+    The words at offsets 77 and 99 past the page differ. -/
+private def background (pos : Nat) : Fin 191 :=
   let y := pos / 320
-  if y < 100 then 0 else if h : y < 200 then ⟨64 + y - 100,by omega⟩ else 187
+  if y < 100 then 0 else if h : y < 200 then ⟨64 + y - 100,by omega⟩
+  else if pos == 64099 || pos == 64100 then 190 else 187
 
 private def floor : Page := Vector.ofFn fun i =>
   UInt8.ofNatLT (background i.val).val (by unfold UInt8.size; omega)
@@ -203,7 +215,9 @@ private def address (x y : Int) (hx : 0 ≤ x ∧ x < 320) (hy : 0 ≤ y ∧ y <
 private def stepParticle (w : Writer stores σ) (slot : Fin 512)
     (c s : Trig.Rotation) (gravity : Gravity) (p : Particle n) :
     StateM σ (Particle (n+1)) := do
-  let (u, depth) := rotate p c s
+  let (u, distance) := rotate p c s
+  -- A depth of one already puts the shadow well below the screen.
+  let depth : Depth := distance.clip 1 (9000+16384)
   let x := screen 160 u depth
   let ground := screen 100 (BoundedFixed.constant 524288) depth
   if h : (0 ≤ x ∧ x < 320) ∧ (0 ≤ ground ∧ ground < 200) then
@@ -228,7 +242,8 @@ private def stepParticle (w : Writer stores σ) (slot : Fin 512)
 /-- The camera oscillates, then gains one angular step per tick every
     64 ticks. Sum the completed groups and the current partial group. -/
 private def camera (age : Nat) : Angle :=
-  let base := Trig.oscillate (.ofSteps (2 * min 1900 age)) 256
+  let base := ((BoundedFixed.constant (u := .scalar) (f := 0) 256).scale
+    (sine (.ofSteps (2 * min 1900 age)))).trunc.whole
   let spin := age - 1900
   let groups := spin / 64
   let distance := (groups + 1) * (32 * groups + spin % 64)
@@ -239,8 +254,12 @@ private def camera (age : Nat) : Angle :=
 def paint (writer : Writer stores σ) (t : Fin 2450) (cloud : Cloud t.val) :
     StateM σ (Cloud (t.val+1)) :=
   let angle := camera t.val
-  let c := Trig.coefficient (Trig.cos angle)
-  let s := Trig.coefficient (Trig.sin angle)
+  -- The DOS shift stores a signed word. The overwritten height thus
+  -- produces a small positive coefficient, inside the usual Q14 range.
+  let coefficient (a : Angle) : Trig.Rotation :=
+    ((sine a).up 14).wrap16.clip (-16384) 16384
+  let c := coefficient (angle + .literal 256)
+  let s := coefficient angle
   let gravity : Gravity := .ofScaled (3 - ((t.val+1)/32 - 59) : Nat)
   let launched := inject cloud
   Vector.ofFnM fun slot => stepParticle writer slot c s gravity launched[slot]
@@ -249,12 +268,12 @@ structure State (steps : Nat) where
   cloud : Cloud steps := .replicate _ {}
   page : Page := floor
 
-abbrev Timing := Vector (Deadline stores) 2442
+abbrev Timing := Scanout.Timing stores 2442
 
 /-- The water cue cuts the full show eight ticks before the end of
     the short version. Those last eight ticks are already black. -/
 def simulation (timing : Timing) : Scene 2450 :=
-  let deadlines := timing ++ Vector.replicate 8 (Fin.last stores)
+  let deadlines := timing ++ Vector.replicate 8 (Sweep.complete (n := stores))
   Scene.indexed (fun t => State t.val) {} fun t state =>
     let (next,pages) := (paint (scan deadlines[t]) t state.cloud).run ⟨state.page,state.page⟩
     (⟨320,200,pages.visible,lighting ⟨130+t.val,by omega⟩⟩, ⟨next,pages.memory⟩)

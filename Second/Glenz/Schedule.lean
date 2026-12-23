@@ -57,7 +57,8 @@ private inductive Phase where
 
 /-- Fit the redraw budget in edge crossings. After a missed interrupt
     the pose advances twice as far, increasing the number of changed
-    spans to write. The two thresholds are estimates for the capture. -/
+    spans to write. The smaller catch-up budget during contraction
+    accounts for both rotation and resizing in the Staging capture. -/
 private def compile : Option (Vector Refresh drawTicks) := do
   let mut plan := Vector.replicate drawTicks Refresh.finish
   let mut previous := unlit
@@ -70,7 +71,9 @@ private def compile : Option (Vector Refresh drawTicks) := do
       let faces ← allocate? previous shape.needsBank
       plan := plan.set t.val (.draw shape faces)
       previous := faces
-      let budget := if let .catchUp := phase then 1700 else 1875
+      let budget := if let .catchUp := phase then
+          if shrink t == 0 then 1750 else 1680
+        else 1870
       phase := if shape.work ≥ budget then .drawing else .ready
   return plan
 

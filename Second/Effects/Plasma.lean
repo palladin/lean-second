@@ -53,11 +53,17 @@ private def field (tables : Tables) (scan : Scan) (tick : Nat) (top : Fin 401)
   for hy : y in [:min 280 (400-top.val)] do
     have : y < min 280 (400-top.val) := hy.upper
     let row : Fin 280 := ⟨y, by omega⟩
-    let band : Fin 4 := ⟨(top.val+y)/100, by omega⟩
     let line (pass : Pass) : Line :=
-      let e := scan.exposure band pass
-      let old := if e.stale then previous else current
-      ⟨e.rowStores row, layer old pass, layer updated pass⟩
+      let e := scan[pass.index]
+      let a := layer previous pass
+      let b := layer current pass
+      let c := layer updated pass
+      let ready := e.rowStores row
+      match e.latch with
+      | .normal => ⟨ready,b,c⟩
+      | .stale => ⟨ready,a,c⟩
+      | .interrupted => ⟨ready,b,b.set 0 c[0]⟩
+      | .resumed => ⟨ready,a.set 0 b[0],c⟩
     let (a,b) := if y%2 == 0 then (line .lEven, line .kEven) else (line .kOdd, line .lOdd)
     let pairAt (x : Fin 81) :=
       (colorIndex tables (a.phase x) row x, colorIndex tables (b.phase x) row x)
@@ -112,49 +118,55 @@ private def fades (tables : Tables) : Vector Palette 192 :=
 
 /-- Local clocks for the entry, two palette changes and final drop. -/
 private inductive Passage where
-  | opening (age : Fin 972)
-  | second (age : Fin 1035)
+  | opening (age : Fin 973)
+  | second (age : Fin 1033)
   | third (age : Fin 516)
-  | exit (age : Fin 65)
+  | exit (age : Fin 66)
 
 private def passage (i : Fin 2588) : Passage :=
-  if h : i.val < 972 then .opening ⟨i.val,h⟩
-  else if h : i.val < 2007 then .second ⟨i.val-972,by omega⟩
-  else if h : i.val < 2523 then .third ⟨i.val-2007,by omega⟩
-  else .exit ⟨i.val-2523,by omega⟩
+  if h : i.val < 973 then .opening ⟨i.val,h⟩
+  else if h : i.val < 2006 then .second ⟨i.val-973,by omega⟩
+  else if h : i.val < 2522 then .third ⟨i.val-2006,by omega⟩
+  else .exit ⟨i.val-2522,by omega⟩
 
 private def Passage.fade : Passage → Fin 192
-  | .opening i => ⟨min 127 (i.val+3),by omega⟩
+  | .opening i => ⟨min 127 i.val,by omega⟩
   | .second i => ⟨127+min 32 (i.val-64),by omega⟩
   | .third i => ⟨159+min 32 (i.val-64),by omega⟩
   | .exit _ => 191
 
-/-- The old waves keep running while the split falls. A split beyond
-    the bottom of the 400-line display hides the entire field. -/
+/-- The interrupts that pan the display continue while the falling
+    split hides a reset of the wave parameters. -/
+private def Passage.clock : Passage → Nat
+  | .opening i => 68+i.val
+  | .second i => if i.val ≤ 64 then 1041+i.val else 1114+(i.val-65)
+  | .third i => if i.val ≤ 64 then 2082+i.val else 2149+(i.val-65)
+  | .exit i => 2600+i.val
+
 private def Passage.top (p : Passage) (pan : Display.Pan) : Fin 401 :=
   let normal : Fin 401 := if pan == .aligned then 61 else 62
+  let drop (age : Nat) : Fin 401 :=
+    ⟨min 400 (61 + (age+1)^2/4*43/128),by omega⟩
   let split (age : Nat) : Fin 401 :=
     if age == 0 || age ≥ 96 then normal
-    else if age < 64 then ⟨min 400 (61 + (age+1)^2/4*43/128),by omega⟩
-    else if age == 64 then 400 else 61
+    else if age ≤ 64 then drop age else 61
   match p with
-  | .opening i => if i.val+3 < 127 then 61 else normal
+  | .opening i => if i.val < 127 then 61 else normal
   | .second i => split i.val
   | .third i => split i.val
-  | .exit i => split i.val
+  | .exit i => drop i.val
 
-private def fields (tables : Tables) (costs : Vector Budget 2588) : Scene 2588 :=
+private def fields (tables : Tables) (timing : Timing 2588) : Scene 2588 :=
   let ramps := fades tables
-  let scans := schedule costs
   Scene.draw fun i =>
-    let t := i.val + 77
-    let pan := Display.Pan.alternating t
+    let pan := Display.Pan.alternating i.val
     let p := passage i
-    ⟨320,400,field tables scans[i] t (p.top pan) pan,ramps[p.fade]⟩
+    let palette := if i.val < 3 then .replicate _ .white else ramps[p.fade]
+    ⟨320,400,field tables (timing.scan i) p.clock (p.top pan) pan,palette⟩
 
-def scene (tables : Tables) (costs : Vector Budget 2588) : Scene 4718 :=
+def scene (tables : Tables) (timing : Timing 2588) : Scene 4718 :=
   let white : Scene 77 := .draw fun _ => ⟨320,200,.replicate _ 0,.replicate _ .white⟩
   let black : Scene 49 := .draw fun _ => .black 320 400
-  ((white.seq (fields tables costs)).seq black).seq Cube.scene
+  ((white.seq (fields tables timing)).seq black).seq Cube.scene
 
 end Second.Plasma

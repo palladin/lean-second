@@ -116,22 +116,22 @@ def merge (previous : Display) (edges : Edges) (colors : Palette)
         memory := memory.set i.val (ink ||| paper)
   return ⟨bits,memory,colors⟩
 
-abbrev Timing := Vector (Scanout.Bands 16000 4) drawTicks
+/-- Span merging visits addresses in increasing order. The first
+    unfinished address on each line separates new pixels from old ones. -/
+abbrev Timing := Scanout.Timing 64000 drawTicks
 
-/-- Count changed bytes separately in each 50-line band. The display
-    reads a prefix of each merge. The palette has already latched. -/
-def scan (previous current : Page) (limits : Scanout.Bands 16000 4) : Page := Id.run do
+def scan (previous current : Page) (sweep : Scanout.Sweep 64000) : Page := Id.run do
+  if sweep.samples.isEmpty then
+    if sweep.first.val == 64000 then return current
+    if sweep.first.val == 0 then return previous
+  let limits := sweep.lines
   let mut visible := current
-  for band in List.finRange 4 do
-    let limit := limits[band].val
-    if limit == 16000 then continue
-    let mut changed := 0
-    for hj : j in [:16000] do
-      have : j < 16000 := hj.upper
-      let i := 16000*band.val+j
-      if previous[i] != current[i] then
-        if changed ≥ limit then visible := visible.set i previous[i] (by omega)
-        changed := changed+1
+  for hy : y in [:200] do
+    let start := max (320*y) limits[y].val
+    for hx : i in [start:320*(y+1)] do
+      have : y < 200 := hy.upper
+      have : i < 320*(y+1) := hx.upper
+      visible := visible.set i previous[i] (by omega)
   return visible
 
 end Second.Glenz

@@ -171,14 +171,16 @@ def Pose.needsBank (shape : Pose) (i : Fin 24) : Bool :=
   | .glass mesh | .both mesh _ _ => mesh[i].area ≥ 0
   | .shell _ => false
 
+def shrink (t : Tick) : Nat := t.val + 1 - 2009
+
 def pose (t : Tick) : Pose :=
   let n := t.val + 1
   let b := flight.get ⟨min 800 n, by omega⟩
-  let shrink : Int := (n-2009 : Nat)
-  let inner := b.width-shrink
-  let shell := (min 180 (2*(n-800)) : Nat) - shrink
+  let loss : Int := shrink t
+  let inner := b.width-loss
+  let shell := (min 180 (2*(n-800)) : Nat) - loss
   let screen (outer : Bool) : Surface :=
-    let scale := if outer then stretch shell shell else stretch inner (b.height-shrink)
+    let scale := if outer then stretch shell shell else stretch inner (b.height-loss)
     let turn := orientation n outer
     let view := project (center n b outer) (n < 800)
     let shape := if outer then solid 5940 10395 else solid 5000 8500

@@ -302,15 +302,15 @@ private def checkVisuals : IO Unit := do
     "native zoom raster"
   let simulation := Balls.simulation Embedded.ballScan
   let particles : Balls.Cloud 500 := (simulation.stateAt 500).cloud
-  let orbit := particles[405]
+  let orbit := particles[62]
   expect (orbit.x.toInt32 == .literal 14080 &&
           orbit.z.toInt32 == .literal 0 && orbit.y.toInt16 == .literal 3743) "first orbit launch"
   -- Starting with an empty cloud isolates the launch at one local tick.
   let launch (age : Fin 2450) : Balls.Cloud (age.val+1) :=
     (simulation.step age {}).2.cloud
-  let vortex := (launch 899)[141]
+  let vortex := (launch 899)[32]
   expect (vortex.y.toInt16 == .literal 7703) "first vortex launch"
-  let scattered := (launch 1699)[279]
+  let scattered := (launch 1699)[439]
   expect (scattered.x.toInt16 == .literal (-14776) && scattered.z.toInt16 == .literal (-12562))
     "first scatter launch"
   let emitted (age : Fin 2450) := (launch age).toArray.any fun p =>
@@ -645,23 +645,25 @@ private def introMusic : IO Unit := do
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Timing.costs 2 "26"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.budgets 2 "9235 4834"
+#check_failure AssetCompiler.Timing.passes 1 "0 0"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.budgets 1 "9235 bad"
+#check_failure AssetCompiler.Timing.passes 1 "4 0\n0 0\n0 0\n0 0"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.budgets 1 "8899 4834"
+#check_failure AssetCompiler.Timing.passes 1 "0 0 140:3\n0 0\n0 0\n0 0"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.budgets 1 "9235 4840"
+#check_failure AssetCompiler.Timing.passes 1 "0 2941\n0 0\n0 0\n0 0"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.deadlines 2 8 "0 9"
+#check_failure AssetCompiler.Timing.sweeps 2 8 "0\n9"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.deadlines 2 8 "1"
+#check_failure AssetCompiler.Timing.sweeps 2 8 "1"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.deadlines 2 8 "1 x"
+#check_failure AssetCompiler.Timing.sweeps 1 8 "1 2:x"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.bands 2 2 8 "1 2 3\n4"
+#check_failure AssetCompiler.Timing.sweeps 1 8 "0 1:6 1:7"
 #guard_msgs (drop info) in
-#check_failure AssetCompiler.Timing.bands 1 2 8 "1 9"
+#check_failure AssetCompiler.Timing.sweeps 1 8 "0 1:6 2:5"
+#guard_msgs (drop info) in
+#check_failure AssetCompiler.Timing.sweeps 1 8 "0 200:1"
 #guard_msgs (drop info) in
 #check_failure Glenz.scene Embedded.title Embedded.platform Embedded.forestScan
 #guard_msgs (drop info) in
@@ -749,16 +751,16 @@ private def glassRaster : IO Unit := do
           twice.crossings.atXY 5 2 == 2) "Q16 half-open XOR edges"
   expect (platformRow (⟨3,by decide⟩ : Fin 6) == 49) "checkerboard stride truncates before scaling"
   let new := ((blank.set 1 8).set 2 9).set 16000 10
-  let partialPage := scan blank new #v[1,0,16000,16000]
+  let partialPage := scan blank new ⟨2,#[]⟩
   expect (partialPage[1] == 8 && partialPage[2] == 0 && partialPage[16000] == 0 &&
-          new[16000] == 10) "Glenz counts changed bytes independently in each band"
+          new[16000] == 10) "Glenz samples span writes in linear address order"
   let s := visuals.glenz
   let transfer := s.frameAt 510
   expect (transfer.height == 400 && transfer.pixels.toArray.countP (· != 0) == 5120 &&
           (s.frameAt 513).height == 200) "64 KiB wrap during the video mode change"
   let hit := s.frameAt 1661
   expect (hit.palette[1] == ⟨2,1,2⟩ && hit.palette[16] == Color.gray 30 &&
-          hit.palette[32] == ⟨7,9,19⟩ && hit.pixels.toArray.countP (· != 0) == 22099)
+          hit.palette[32] == ⟨7,9,19⟩ && hit.pixels.toArray.countP (· != 0) == 22017)
     "glass and checkerboard fade at global tick 9309"
   let (a,state) := s.step 1753 (s.stateAt 1753)
   let (b,state) := s.step 1754 state
@@ -766,17 +768,25 @@ private def glassRaster : IO Unit := do
   expect (a.pixels.toArray == b.pixels.toArray && a.palette != b.palette &&
           b.pixels.toArray != c.pixels.toArray && b.palette == c.palette)
     "a long draw updates the DAC before its page becomes visible"
-  expect ((s.frameAt 2916).pixels.toArray.countP (· != 0) == 26373)
-    "Glenz scanout during the last band at tick 10564"
+  expect ((s.frameAt 2916).pixels.toArray.countP (· != 0) == 25959)
+    "Glenz scanout during the red polygon at tick 10564"
+  let fade := s.frameAt 2981
+  let color (y : Nat) := fade.pixels.toArray[320*y+150]?.map fun k => fade.palette[k.toFin]
+  expect (color 26 == some ⟨30,0,0⟩ && color 27 == some ⟨29,0,0⟩)
+    "the ruby palette switches between adjacent scanlines"
 
 private def dotScanout : IO Unit := do
   let blank : Scanout.Page := .replicate _ 0
-  let writer := Scanout.scan (⟨1,by decide⟩ : Scanout.Deadline 2)
+  let sweep : Scanout.Sweep 16 := ⟨1,#[(3,9),(5,16)]⟩
+  let lines := sweep.lines
+  expect (lines.toArray.extract 0 7 == #[1,3,6,9,12,16,16] && lines[199] == 16)
+    "integer scanline interpolation rounds down and holds after the last sample"
+  let writer := Scanout.scan (⟨1,#[(50,2)]⟩ : Scanout.Sweep 2)
   let pages := writer.put 0 15999 12 ⟨blank,blank⟩
   let pages := writer.put 1 15999 13 pages
   let pages := writer.put 1 16000 14 pages
   expect (pages.memory[15999] == 13 && pages.visible[15999] == 12 &&
-          pages.visible[16000] == 14) "first band deadline keeps late writes for the next refresh"
+          pages.visible[16000] == 14) "a late write misses line 49 but reaches VRAM before line 50"
   let origin : Tunnel.Point := (.ofWhole 0,.ofWhole 0)
   let outside := Tunnel.project (.ofWhole 390,.ofWhole 30) origin
   let above := Tunnel.project (.ofWhole 3,.ofWhole 65535) origin
@@ -787,7 +797,7 @@ private def dotScanout : IO Unit := do
     | _, _, _ => false) "horizontal and vertical clipping keep distinct erase addresses"
   let tunnel := visuals.tunnel
   let hit := tunnel.frameAt 562
-  expect (hit.pixels.toArray.countP (· != 0) == 3577 &&
+  expect (hit.pixels.toArray.countP (· != 0) == 3575 &&
           hit.pixels.toArray.extract 62 65 == #[0,71,0] &&
           hit.palette[1] == ⟨0,0,42⟩ && hit.palette[255] == ⟨0,63,0⟩)
     "tunnel overlap and retained DAC colors at global tick 11284"
@@ -801,40 +811,41 @@ private def dotScanout : IO Unit := do
           (balls.frameAt 2).height == 200) "tripled rows during the particle mode change"
   let collision := balls.frameAt 145
   let pos := 320*148+224
-  expect (collision.pixels.toArray.extract pos (pos+8) == #[112,87,112,112,87,87,112,87] &&
+  expect (collision.pixels.toArray.extract pos (pos+8) == #[112,87,87,112,87,87,112,87] &&
           collision.palette[255] == ⟨31,0,15⟩) "overlapping shadows at global tick 26301"
-  expect (Balls.clippedShadow 0 == 0 && Balls.clippedShadow 63437 == 0xbbbb)
+  expect (Balls.clippedShadow 0 == 0 && Balls.clippedShadow 63437 == 0xbbbb &&
+          Balls.clippedShadow 63459 == 0xbebe)
     "clipped body restores carry a background word into the shadow address"
   let orbit := balls.frameAt 650
-  expect (orbit.pixels.toArray.countP (· == 87) == 691 &&
+  expect (orbit.pixels.toArray.countP (· == 87) == 710 &&
           orbit.pixels.toArray.countP (· != 0) == 32547)
     "particle and shadow coverage at global tick 26806"
 
 private def plasmaScanout : IO Unit := do
-  let scans := Plasma.schedule Embedded.plasmaCosts
-  let ready := Vector.ofFn fun band => (scans[0].exposure band .lEven).ready.val
-  expect (ready == #v[0,1732,2940,2940] && (scans[1].exposure 0 .kOdd).stale &&
-          !(scans[1].exposure 0 .lEven).stale)
-    "four band deadlines and a pass still using the previous phase"
-  let band := scans[0].exposure 1 .lEven
-  expect (band.rowStores 162 == 21 && band.rowStores 164 == 10 && band.rowStores 166 == 0)
+  let pass := Plasma.Pass.kOdd.index
+  let scan := Embedded.plasmaScan.scan
+  expect ((scan 1382)[pass].latch == .interrupted && (scan 1383)[pass].latch == .resumed)
+    "a parameter read spans an interrupt and persists into the next field"
+  let e : Plasma.Exposure := ⟨.normal,.replicate _ (81*21+10)⟩
+  expect (e.rowStores 160 == 21 && e.rowStores 162 == 10 && e.rowStores 164 == 0)
     "full, partial and untouched rows at one write position"
   let frame := visuals.plasma.frameAt
   let strip (f : Frame) (x y : Nat) :=
     let start := y*f.width + x
     f.pixels.toArray.extract start (start+8)
-  let entry := frame 77
-  expect ((frame 76).height == 200 && entry.height == 400 &&
-          strip entry 0 61 == #[137,133,136,135,136,135,136,137] &&
-          strip entry 0 62 == #[133,137,135,137,135,137,136,137] &&
-          strip (frame 78) 0 61 == #[138,134,138,134,138,135,138,135])
+  let entry := frame 80
+  expect ((frame 76).height == 200 && (frame 77).height == 400 &&
+          (frame 79).palette.toArray.all (· == Color.white) &&
+          strip entry 0 61 == #[130,133,130,134,130,134,130,136] &&
+          strip entry 0 62 == #[133,131,134,131,134,131,136,131] &&
+          strip (frame 81) 0 61 == #[131,133,131,133,131,134,131,134])
     "plasma pass order, alternating lines and two-pixel pan"
-  expect ((frame 1111).pixels.toArray.countP (· != 0) == 6*320 &&
-          (frame 1112).pixels.toArray.all (· == 0) &&
-          (frame 1114).palette.toArray.all (· == Color.black) &&
-          (frame 1115).palette[128] == ⟨0,0,2⟩ && (frame 2150).palette[154] == ⟨1,1,0⟩)
+  expect ((frame 1112).pixels.toArray.countP (· != 0) == 6*320 &&
+          (frame 1113).pixels.toArray.all (· == 0) &&
+          (frame 1115).palette.toArray.all (· == Color.black) &&
+          (frame 1116).palette[128] == ⟨0,0,2⟩ && (frame 2149).palette[154] == ⟨1,1,0⟩)
     "falling display split and retained low bytes at both palette changes"
-  expect (strip (frame 2112) 16 266 == #[179,127,179,127,178,127,178,127])
+  expect (strip (frame 2112) 16 266 == #[127,182,128,180,128,180,129,179])
     "plasma writer during the second drop at global tick 23550"
 
 private def cubeTexture : IO Unit := do
@@ -975,9 +986,14 @@ private def projectionTiming : IO Unit := do
   let forest := Scroll.forest.frameAt
   let water := Scroll.water.frameAt 1637
   expect (pixel (forest 235) 237 39 136 && pixel (forest 1936) 216 89 138 &&
-          (forest 2011).pixels.toArray.countP (· != 0) == 16000 &&
+          (forest 2009).pixels.toArray.countP (· != 0) == 68*320 &&
+          (forest 2010).palette.toArray.all (· == Color.black) &&
           pixel water 50 34 251 && pixel water 210 69 217)
-    "timed projection passes and the cut after the first band"
+    "timed projection passes and the cut after line 67"
+  let fade := Scroll.water.frameAt 2007
+  let shade (y : Nat) := fade.pixels.toArray[320*y+240]?.map fun k => fade.palette[k.toFin]
+  expect (shade 0 == some ⟨0,0,22⟩ && shade 20 == some ⟨0,0,31⟩)
+    "water displays both generations of the DAC in one frame"
   let face := (Lens.scene visuals.portrait).frameAt
   let flash := face 1188
   expect (pixel (face 514) 101 41 79 && pixel (face 615) 162 42 132 &&

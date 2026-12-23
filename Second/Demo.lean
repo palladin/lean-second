@@ -17,7 +17,7 @@ def visuals : Visuals where
   techno := Techno.scene Embedded.rings Embedded.troll Soundtrack.barPeriod
   panic := PanicEnd.scene Embedded.troll
   portrait := Embedded.portrait
-  plasma := Plasma.scene Embedded.plasma Embedded.plasmaCosts
+  plasma := Plasma.scene Embedded.plasma Embedded.plasmaScan
   balls := Balls.scene Embedded.ballScan
   ice := Ice.scene Embedded.ice
   city := City.scene Embedded.ice

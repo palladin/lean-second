@@ -34,7 +34,7 @@ target textInputs pkg : Array FilePath := do
   let names : Array FilePath := #["LSINI4.INC", "LSINI16.INC", "PSINI.INC", "PTAU.INC", "SPLINE.INC"]
   let assets ← names.mapM fun name => inputTextFile (pkg.dir / "assets" / name)
   let timing ← (#["U2A.txt", "U2E.txt", "PLZPART.txt", "TUNNELI.txt", "MINVBALL.txt",
-      "GLENZ.txt", "LNSZOOM.txt", "MNTSCRL.txt", "RAYSCRL.txt"] : Array FilePath).mapM fun name =>
+      "GLENZ.txt", "LNSZOOM.txt", "MNTSCRL.txt", "RAYSCRL.txt", "WATERDAC.txt"] : Array FilePath).mapM fun name =>
     inputTextFile (pkg.dir / "timing" / name)
   return Job.collectArray (assets ++ timing)
 

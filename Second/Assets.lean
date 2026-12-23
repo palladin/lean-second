@@ -55,8 +55,8 @@ structure Layout where
   last : Nat
   water : Bool
 
-def hills : Layout := ⟨136,1866,22,31,640,237,104,640,false⟩
-def lake : Layout := ⟨675,1399,0,34,400,158,159,390,true⟩
+def hills : Layout := ⟨136,1864,24,31,640,237,104,640,false⟩
+def lake : Layout := ⟨675,1396,3,34,400,158,159,390,true⟩
 
 def Layout.ticks (l : Layout) := l.start + l.draws + l.tail
 def Layout.travel (l : Layout) := (l.draws - 1) / 3
@@ -135,17 +135,6 @@ end Tunnel
 
 namespace Plasma
 abbrev Wave := Vector (Fin 2048) 8192
-
-/-- In units of one four-column store, a refresh covers three to four
-    passes. The second measurement is the rate during active display. -/
-structure Budget where
-  refresh : Nat
-  half : Nat
-  fullRange : 8900 ≤ refresh ∧ refresh < 10000
-  halfRange : 4800 ≤ half ∧ half < 4840
-
-def Budget.ofColumns (full : Fin 1100) (active : Fin 40) : Budget :=
-  ⟨8900+full.val,4800+active.val,by omega,by omega⟩
 
 structure Tables where
   narrow : Wave

@@ -1,4 +1,4 @@
-import Second.Assets
+import Second.Scanout
 
 namespace Second.Plasma
 
@@ -18,56 +18,38 @@ def Pass.index : Pass → Fin 4
 -- columns per row, including the extra group for horizontal panning.
 abbrev storesPerRow := 21
 abbrev passWork := 140 * storesPerRow
-private abbrev loopWork := 4 * passWork + 5
 
-/-- Number of passes that have already latched a phase. A write in
-    flight keeps its parameters across a vertical interrupt. -/
-private def started (work : Nat) : Nat :=
-  4 * (work / loopWork) + min 4 ((work % loopWork + passWork - 1) / passWork)
+/-- A vertical interrupt can fall between the three earlier parameter
+    reads and the last read. A split latch survives until the next pass. -/
+inductive Latch where
+  | normal | stale | interrupted | resumed
+  deriving BEq
 
-private structure Writer where
-  previous : Nat
-  current : Nat
+def Latch.decode : Fin 4 → Latch
+  | 0 => .normal
+  | 1 => .stale
+  | 2 => .interrupted
+  | 3 => .resumed
 
-/-- At the first full field the writer is 20 stores into its third
-    pass. The initial four passes all have the incoming phase. -/
-private def Writer.initial : Writer :=
-  let start := 2*passWork + 20
-  ⟨start,loopWork + start⟩
-
-structure Scan where
-  private mk ::
-  private previous : Nat
-  private first : Nat
-  private deadlines : Vector Nat 4
-
-/-- The display samples four 100-line bands. Estimate their times
-    backwards from the next interrupt. The last band loses 251 units
-    to interrupt service. All work counts use the same writer clock. -/
-private def Writer.advance (s : Writer) (cost : Budget) : Scan × Writer :=
-  let finish := s.current + cost.refresh
-  let deadlines := Vector.ofFn fun band : Fin 4 =>
-    finish - ((3-band.val)*cost.half/2 - 251)
-  (⟨started s.previous,started s.current,deadlines⟩,⟨s.current,finish⟩)
-
-def schedule (costs : Vector Budget n) : Vector Scan n :=
-  let step (cost : Budget) : StateM Writer Scan := fun writer => writer.advance cost
-  (costs.mapM step).run' Writer.initial
-
-/-- The readable prefix of the pass has the new phase. If the last
-    refresh missed this pass, its suffix is still two phases old. -/
 structure Exposure where
-  ready : Fin (passWork+1)
-  stale : Bool
+  latch : Latch
+  limits : Vector (Scanout.Deadline passWork) 140
 
-/-- Every pass visits one line of each adjacent pair. -/
+abbrev Scan := Vector Exposure 4
+
+/-- Each pass visits one line of each adjacent pair. -/
 def Exposure.rowStores (e : Exposure) (row : Fin 280) : Fin (storesPerRow+1) :=
-  ⟨min storesPerRow (e.ready.val - storesPerRow*(row.val/2)),by omega⟩
+  let pair : Fin 140 := ⟨row.val / 2, by omega⟩
+  let ready := e.limits[pair].val - storesPerRow * pair.val
+  ⟨min storesPerRow ready, by omega⟩
 
-def Scan.exposure (s : Scan) (band : Fin 4) (pass : Pass) : Exposure :=
-  let n := s.first + (pass.index.val + 4 - s.first%4)%4
-  let start := n/4*loopWork + n%4*passWork
-  let stores := s.deadlines[band] - start
-  ⟨⟨min passWork stores, by omega⟩, n < s.previous+4⟩
+structure Timing (ticks : Nat) where
+  latches : Vector (Fin 4) (ticks*4)
+  sweeps : Scanout.Timing passWork (ticks*4) 140
+
+def Timing.scan (timing : Timing ticks) (tick : Fin ticks) : Scan :=
+  Vector.ofFn fun pass =>
+    let i : Fin (ticks*4) := ⟨4*tick.val + pass.val, by omega⟩
+    ⟨Latch.decode timing.latches[i], timing.sweeps[i].lines⟩
 
 end Second.Plasma

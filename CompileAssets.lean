@@ -32,7 +32,7 @@ private def song := Second.Audio.Song.ofRows chart ⟨3, by decide⟩ ⟨130, by
     understands the original file formats and compressed motion stream. -/
 private def contents : String :=
   String.join [
-    "import Second.Embedded\nimport Second.Audio.Song\n",
+    "import Second.Embedded\nimport Second.Plasma.Schedule\nimport Second.Audio.Song\n",
     "import Second.Effects.Logo\nimport Second.Assets\nimport Second.Flight.Tables\n\n",
     "namespace Second.Embedded\nopen Audio\n\n",
     Emit.picture "title" title.picture, Emit.picture "logo" logo.picture,

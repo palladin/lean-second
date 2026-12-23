@@ -105,13 +105,28 @@ def update (board : Page) (colors : Palette) (tick : Tick) (state : Display) : D
     let (edges,next) := raster shape layout floor palette
     merge state edges next board tick
 
+/-- In the final fade the DAC changes after line 26. The glass has
+    left the screen, so a spare bank can hold the earlier ruby shades.
+    Only the displayed picture uses this bank. VRAM remains untouched. -/
+private def fadeFrame (pixels : Page) (prior colors : Palette) : Frame := Id.run do
+  let mut palette := colors
+  for i in List.finRange 16 do
+    palette := palette.set (16+i.val) prior[i.val]
+  let mut image := pixels
+  for h : i in [:27*320] do
+    have : i < 27*320 := h.upper
+    if pixels[i] != 0 then image := image.set i (pixels[i] ||| 16)
+  return ⟨320,200,image,palette⟩
+
 private def solids (start : Display) (colors : Palette) (timing : Timing) : Scene 2162 :=
   Scene.stateful start fun t state =>
     if h : t.val < drawTicks then
       let tick : Tick := ⟨t.val,h⟩
       let next := update start.vram colors tick state
       let visible := scan state.vram next.vram timing[tick]
-      (⟨320,200,visible,next.colors⟩,next)
+      let frame := if t.val < 2133-64 then ⟨320,200,visible,next.colors⟩
+                   else fadeFrame visible state.colors next.colors
+      (frame,next)
     else if t.val < 2160 then (⟨320,200,state.vram,state.colors⟩,state)
     else (.black 320 200,state)
 
