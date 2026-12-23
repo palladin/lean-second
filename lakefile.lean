@@ -64,10 +64,20 @@ private def sdlFlags (options : Array String) : IO (Array String) := do
   let flags ← IO.Process.run { cmd := "pkg-config", args := options.push "sdl2" }
   return (flags.trimAscii.toString.splitOn " ").filter (· != "") |>.toArray
 
+-- Lake defaults to a deployment target of 99.0. Give the player the
+-- actual SDK version and target the build host's major and minor version.
+private def macOSPlatform : IO String := do
+  let host ← IO.Process.run { cmd := "sw_vers", args := #["-productVersion"] }
+  let version := String.intercalate "." ((host.trimAscii.toString.splitOn ".").take 2)
+  let minimum := (← IO.getEnv "MACOSX_DEPLOYMENT_TARGET").getD version
+  let sdk ← IO.Process.run { cmd := "xcrun", args := #["--show-sdk-version"] }
+  return s!"-Wl,-platform_version,macos,{minimum},{sdk.trimAscii}"
+
 -- Use SDL's archive when available on macOS. Avoid putting Homebrew's
 -- library directory ahead of the archives shipped with the Lean toolchain.
 private def sdlLinkArgs : IO (Array String) := do
   if Platform.isOSX then
+    let platform ← macOSPlatform
     let dir ← IO.Process.run { cmd := "pkg-config", args := #["--variable=libdir", "sdl2"] }
     let archive := FilePath.mk dir.trimAscii.toString / "libSDL2.a"
     if ← archive.pathExists then
@@ -75,7 +85,8 @@ private def sdlLinkArgs : IO (Array String) := do
       let root := sdk.trimAscii.toString
       let flags ← sdlFlags #["--static", "--libs-only-l", "--libs-only-other"]
       let libs := flags.map fun arg => if arg == "-lSDL2" then archive.toString else arg
-      return libs ++ #["-F" ++ root ++ "/System/Library/Frameworks", "-L" ++ root ++ "/usr/lib"]
+      return libs ++ #["-F" ++ root ++ "/System/Library/Frameworks", "-L" ++ root ++ "/usr/lib", platform]
+    return (← sdlFlags #["--libs"]) ++ #[platform]
   sdlFlags #["--libs"]
 
 input_file sdlSource where
@@ -91,6 +102,16 @@ lean_exe second where
   root := `Main
   moreLinkObjs := #[sdlObject]
   moreLinkArgs := run_io sdlLinkArgs
+
+/-- Build, sign and check the local macOS app. -/
+script app do
+  unless Platform.isOSX do
+    IO.eprintln "The app bundle requires macOS."
+    return 1
+  let pkg ← getRootPackage
+  let player ← runBuild second.fetch
+  env "python3" #[(pkg.dir / "tools" / "package_macos.py").toString,
+    player.toString, toString pkg.version]
 
 @[test_driver]
 lean_exe tests where

@@ -34,6 +34,21 @@ lake exe second --part plzpart --ticks 4036 --snapshot cube.ppm --wav plasma.wav
 lake test
 ```
 
+## Building the macOS app
+
+From a clean checkout, use the Lean version in [lean-toolchain](lean-toolchain), the Xcode command line tools, Python 3, `pkg-config` and SDL2 with `libSDL2.a`. Run these commands in the repository root.
+
+```sh
+lake run app
+open ".lake/build/Second Reality.app"
+```
+
+The [Lake script](lakefile.lean) builds the same player as `lake exe second`. The [packaging tool](tools/package_macos.py) takes its version from Lake, checks that every linked library is a macOS system library and signs the bundle ad hoc for local use. It verifies a copy in a temporary directory with only system commands on the search path. It checks both chapter lists, invalid arguments, playback with dummy SDL devices, a portrait snapshot and a stereo WAV. The previous app stays in place until the checks pass.
+
+The whole `.app` can move to another folder. The executable at `Contents/MacOS/second` includes the Lean runtime, SDL2, the artwork and the music. It accepts the same command-line options as `lake exe second`. The resources include [Future Crew’s notice](notices/FutureCrew-UNLICENSE.txt), [SDL2’s notice](notices/SDL2.txt) and the Lean toolchain’s license files. The ports listed above are references.
+
+The player targets the build Mac’s major and minor OS version by default. This build is arm64 with a macOS 27.2 deployment target and the 27.3 SDK. On this Mac the clean build and the incremental build produced identical bundle file contents. A relocated copy launched with no source tree beside it. Space, F and Escape worked, and the 128-tick `lnszoom` snapshot and 87,664 stereo pairs matched the direct player’s exports. The local signature carries no Developer ID or notarization.
+
 ## Show order
 
 The [timeline](Second/Show.lean) places all 19 chapters on the same clock. A part selected with `--part` starts with the music already in position.

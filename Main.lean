@@ -64,9 +64,17 @@ private def run (demo : Show n) (opts : Options) : IO Unit := do
   else
     discard <| SDL.run opts.mute opts.fullscreen program
 
-def main (args : List String) : IO Unit := do
+private def launch (args : List String) : IO Unit := do
   if args.contains "--help" then return ← IO.println usage
   let opts ← IO.ofExcept (parse {} args)
   if opts.short then run shortDemo opts
   else if opts.part == some "ddstars" then run hidden opts
   else run demo opts
+
+def main (args : List String) : IO UInt32 := do
+  try
+    launch args
+    return 0
+  catch err =>
+    IO.eprintln err
+    return 1
