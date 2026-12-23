@@ -31,7 +31,7 @@ private def Vibrato.advance (v : Vibrato) : Int × Vibrato :=
 
 structure Voice where
   sample : Option Sample := none
-  cursor : Playhead Nat := .literal 0
+  cursor : Playhead := .literal 0
   volume : Fin 65 := 0
   note : Nat := 0
   period : Nat := 0
@@ -53,7 +53,7 @@ structure Player where
 
 namespace Voice
 
-private def atSample (index : Nat) : Playhead Nat :=
+private def atSample (index : Nat) : Playhead :=
   let position := BoundedFixed.constant (u := .sample) (f := 0) index
   (position.up 16).toNat (by omega)
 
@@ -235,8 +235,8 @@ def advance (v : Voice) (e : Cell) (tick : Nat) (timing : Timing := .continuous)
   | .dma _, .play .., .retrigger _, 0 => return { next with release := next.releaseAt onset }
   | _, _, _, _ => return next
 
-private def locate (clip : Clip n) (cursor : Playhead Nat) :
-    Option { p : Playhead Nat // (p.down 0).whole < n } :=
+private def locate (clip : Clip n) (cursor : Playhead) :
+    Option { p : Playhead // (p.down 0).whole < n } :=
   if h : (cursor.down 0).whole < n then some ⟨cursor, h⟩
   else clip.repeatFrom.map fun start =>
     let wrapped := cursor.wrapLoop start

@@ -1,4 +1,5 @@
-import Second.Embedded
+import Second.Bytes
+import Second.Video
 
 namespace Second
 
@@ -22,9 +23,6 @@ def words (b : Bytes (2*n)) : Vector UInt16 n :=
 
 def atOffset (b : Bytes n) (start count : Nat) : Option (Bytes count) :=
   if fits : start+count ≤ n then some (b.slice start count fits) else none
-
-def signed (b : Bytes n) (i : Nat) (h : i+1 < n := by omega) : Int :=
-  (b.word i h).toUInt16.toInt16.toInt
 
 def colors (b : Bytes 768) (bounds : ∀ i, (b.get i).toNat < 64 := by native_decide) : Palette :=
   Vector.ofFn fun i =>

@@ -28,7 +28,6 @@ private def table : Vector Sine 1024 := sineTable 256 8
 
 def sin (a : Angle) : Sine := table.get a.phase
 def cos (a : Angle) : Sine := sin (a + .literal 256)
-def coefficient (v : Sine) : Rotation := v.up 14
 
 def oscillate (a : Angle) (peak : Int) : Int :=
   let amplitude := BoundedFixed.constant (u := .scalar) (f := 0) peak

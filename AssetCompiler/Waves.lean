@@ -1,7 +1,3 @@
-import Second.Bytes
-
-open Second
-
 namespace AssetCompiler.Waves
 
 /-- The assembler byte and word declarations and the DAC initializer all

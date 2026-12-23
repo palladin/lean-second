@@ -1,8 +1,8 @@
+import Std.Data.HashMap.Basic
 import AssetCompiler.Flight
 import AssetCompiler.Source
 import AssetCompiler.Media
 import AssetCompiler.Emit
-import Second.Flight.Tables
 
 namespace AssetCompiler.Flight
 open Second Second.Flight Second.Geometry

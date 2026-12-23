@@ -7,7 +7,7 @@ structure Color where
   r : Fin 64
   g : Fin 64
   b : Fin 64
-  deriving BEq, Inhabited
+  deriving BEq
 
 namespace Color
 
@@ -47,7 +47,6 @@ structure Edge where
   dx : Pixel
   color : Shade
   dc : Shade
-  deriving Inhabited
 
 def Edge.advance (e : Edge)
     (hx : e.x.SumFits e.dx := by decide +kernel)

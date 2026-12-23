@@ -1,5 +1,3 @@
-import Std
-
 namespace Second
 
 /-- Each clock counts a different event. DMA counts bytes. Source and
@@ -9,11 +7,11 @@ inductive Clock where
 
 structure Instant (clock : Clock) where
   val : Nat
-  deriving BEq, DecidableEq, Repr
+  deriving BEq, DecidableEq
 
 @[ext] structure Duration (clock : Clock) where
   val : Nat
-  deriving BEq, DecidableEq, Repr
+  deriving BEq, DecidableEq
 
 instance : OfNat (Instant c) n := ⟨⟨n⟩⟩
 instance : OfNat (Duration c) n := ⟨⟨n⟩⟩

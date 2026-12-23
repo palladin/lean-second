@@ -6,7 +6,7 @@ namespace Second.Glenz
     to them, so even the first glass bank starts at palette index 16. -/
 structure Bank where
   slot : Fin 15
-  deriving BEq, DecidableEq
+  deriving BEq
 
 def Bank.index (b : Bank) (low : Fin 16) : Fin 256 :=
   ⟨16 * (b.slot.val + 1) + low.val, by omega⟩

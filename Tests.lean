@@ -1,7 +1,8 @@
 import Second.Demo
 import Second.Headless
 import AssetCompiler.Inputs
-import AssetCompiler.Flights
+import AssetCompiler.Flight
+import AssetCompiler.Media
 import AssetCompiler.Opening
 import AssetCompiler.Tables
 import AssetCompiler.Tunnel
@@ -50,6 +51,8 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #check_failure uncertain.toInt16
 #guard_msgs (drop info) in
 #check_failure uncertain.toUInt64
+#guard_msgs (drop info) in
+#check_failure (BoundedFixed.ofScaled 0 : BoundedFixed .sample 16 0 (2^64)).toUInt64
 #guard_msgs (drop info) in
 #check_failure uncertain.toNat
 #guard_msgs (drop info) in
@@ -148,7 +151,9 @@ private def intervals : IO Unit := do
   let step : Balls.Speed 1 := .ofScaled 1
   expect ((hi.add step.displacement).wrap16.toInt16 == lo.toInt16 &&
           (lo.sub step.displacement).wrap16.toInt16 == hi.toInt16) "signed height wrap"
-  let cursor : Playhead Nat := .literal (2^64 - 1)
+  let limit : BoundedFixed .sample 16 0 (2^64-1) := .ofScaled (2^64-1)
+  let cursor : Playhead := limit.toNat
+  expect (limit.toUInt64.split == cursor.split) "largest unsigned cursor preserves its fraction"
   expect ((cursor + .literal 1).split == (2^48, 0)) "advance beyond a 64-bit cursor"
 
 private def fullVolume : IO Unit := do
@@ -448,7 +453,7 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (r : Headless.Report false 0 7) => r.pcm)
 #guard_msgs (drop info) in
-#check_failure (fun (p : Playhead Nat) => p.wrapLoop (⟨5, by decide⟩ : Fin 5))
+#check_failure (fun (p : Playhead) => p.wrapLoop (⟨5, by decide⟩ : Fin 5))
 
 -- A transition may change module, tempo and bank but never skip or repeat a tick.
 #guard_msgs (drop info) in
@@ -521,7 +526,7 @@ private def effects : IO Unit := do
   expect (p.run stop (.start 1)).isNone "cancelled playback must not count as completion"
   let empty := Headless.run true (Program.pure () : Program Unit 7 7)
   expect (empty.frames == 0 && empty.samples == 0 && empty.last.isNone) "empty interval"
-  let head : Playhead Nat := .literal (42*65536 + 19)
+  let head : Playhead := .literal (42*65536 + 19)
   let looped := head.wrapLoop (3 : Fin 8)
   expect (looped.val.split == (7,19)) "loop with a nonzero start and fractional position"
 

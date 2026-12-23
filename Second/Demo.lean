@@ -1,7 +1,18 @@
 import ShowAssets
-import Second.Soundtrack
+import Second.Playback
 import Second.Show
+import Second.Soundtrack
+import Second.Effects.Alku
+import Second.Effects.Balls
+import Second.Effects.Glenz
+import Second.Effects.Ice
+import Second.Effects.Landing
+import Second.Effects.Pam
+import Second.Effects.PanicEnd
+import Second.Effects.Plasma
 import Second.Effects.Stars
+import Second.Effects.Techno
+import Second.Effects.Tunnel
 
 namespace Second
 
@@ -24,6 +35,7 @@ def visuals : Visuals where
   logo := Embedded.logo
 
 def demo := Show.mk visuals.timeline Soundtrack.full
+
 private def shortFade {n : Nat} (t : Fin n) : Audio.Fade :=
   .ofScaled (min 128 (n - 1 - t.val) : Nat)
 

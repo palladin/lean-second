@@ -1,6 +1,5 @@
 import Second.Effects.Logo
 import Second.Assets
-import Second.Display
 import Second.Glenz.Raster
 
 namespace Second.Glenz

@@ -6,7 +6,6 @@ namespace Second.Plasma
     the VGA planes on alternate lines. K and L are the two wave layers. -/
 inductive Pass where
   | kEven | lOdd | kOdd | lEven
-  deriving BEq
 
 def Pass.index : Pass → Fin 4
   | .kEven => 0

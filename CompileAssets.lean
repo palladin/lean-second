@@ -8,7 +8,6 @@ import AssetCompiler.Tunnel
 import AssetCompiler.Opening
 import AssetCompiler.Inputs
 import AssetCompiler.Emit
-import AssetCompiler.Waves
 
 open AssetCompiler
 

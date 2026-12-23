@@ -1,27 +1,20 @@
-import Std
-
 namespace Second
 
 inductive Kind where
   | pixel | shade | sample | amplitude | scalar | texture | world | angle | velocity
-  deriving Repr, DecidableEq, BEq
 
 /-- A stored value in units `u` with `frac` fractional bits. -/
 structure Fixed (u : Kind) (frac : Nat) (α : Type := Int) where
   private mk ::
   private raw : α
-  deriving DecidableEq, Inhabited, BEq
+  deriving BEq
 
 abbrev MachineFixed (u : Kind) (bits frac : Nat) := Fixed u frac (BitVec bits)
 
 abbrev Pixel       := Fixed .pixel 16 Int64
 abbrev Shade       := Fixed .shade 8 Int64
 abbrev Coefficient := Fixed .scalar 14 Int64
-abbrev Playhead (α : Type := UInt64) := Fixed .sample 16 α
-abbrev Amplitude   := Fixed .amplitude 8 Int32
-abbrev Texel       := Fixed .texture 16 Int32
-abbrev World       := Fixed .world 4 Int32
-abbrev Velocity    := Fixed .velocity 4 Int32
+abbrev Playhead    := Fixed .sample 16 Nat
 abbrev Angle       := Fixed .angle 10 Int  -- one turn is 1024 steps
 
 /-- Arithmetic shifts for signed carriers and logical shifts for unsigned ones. -/
@@ -106,19 +99,14 @@ abbrev SumFits [Binary α] (x y : Fixed u f α) : Prop :=
     (_h : target ≤ f := by omega) (_w : ShiftFits α (f-target) := by decide) :
     Fixed u target α := ⟨Binary.right x.raw (f-target)⟩
 
-@[inline] def widen (x : Fixed u f Int32) : Fixed u f Int64 := ⟨x.raw.toInt64⟩
-
-/-- A velocity integrated over one simulation tick. -/
-@[inline] def displacement (v : Velocity) : World := ⟨v.raw⟩
-
 /-- Signed division truncates toward zero. `down` rounds toward negative infinity. -/
 @[inline] def trunc (x : Fixed u f Int64) (_h : f < 63 := by decide) : Fixed u 0 Int64 :=
   ⟨x.raw / (1 <<< f.toInt64)⟩
 
 /-- Wrap the full Q16 position, preserving the fraction across any number
     of turns. A loop start in `Fin length` makes its period positive. -/
-@[inline] def wrapLoop (x : Playhead Nat) (start : Fin length) :
-    { p : Playhead Nat // start.val ≤ (p.down 0).whole ∧ (p.down 0).whole < length } :=
+@[inline] def wrapLoop (x : Playhead) (start : Fin length) :
+    { p : Playhead // start.val ≤ (p.down 0).whole ∧ (p.down 0).whole < length } :=
   let first := start.val * 65536
   let period := (length - start.val) * 65536
   let phase := (x.raw - first) % period
@@ -291,12 +279,4 @@ private theorem endpoints {lo x hi : Int} (l : lo ≤ x) (h : x ≤ hi) (k : Int
   ⟨x.raw.toNat, by have := x.lower; have := x.upper; omega⟩
 
 end BoundedFixed
-
-@[inline] def Fixed.bounded (x : Fixed u f Int32) :
-    BoundedFixed u f (-(2^31)) (2^31-1) :=
-  ⟨x.raw.toInt, x.raw.le_toInt, by have := x.raw.toInt_lt; omega⟩
-
-@[inline] def Fixed.wrap16 (x : Fixed u f Int32) : Fixed u f Int32 :=
-  x.bounded.wrap16.toInt32
-
 end Second

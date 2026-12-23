@@ -1,3 +1,4 @@
+import Std.Data.HashMap.Basic
 import Second.Audio.Song
 import Second.Effects.Logo
 

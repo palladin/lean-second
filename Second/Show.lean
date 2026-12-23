@@ -1,20 +1,11 @@
-import Second.Effects.Alku
-import Second.Effects.Landing
-import Second.Effects.Pam
-import Second.Effects.Balls
-import Second.Effects.Glenz
+import Second.Timeline
 import Second.Effects.City
 import Second.Effects.Credits
-import Second.Effects.Credits
 import Second.Effects.Lens
+import Second.Effects.Logo
 import Second.Effects.Scroll
 import Second.Effects.Terrain
-import Second.Effects.PanicEnd
-import Second.Effects.Plasma
-import Second.Effects.Techno
-import Second.Effects.Tunnel
 import Second.Effects.Zoom
-import Second.Playback
 
 namespace Second
 

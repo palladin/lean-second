@@ -48,12 +48,6 @@ def seq (x : Score a b) (y : Score b c) : Score a c where
     if h : t < b then x.step t lo h p
     else y.step t (by omega) hi (if t == b then y.start b else p)
 
-/-- Take the first part of a score without moving any of its cue points. -/
-def take (score : Score 0 b) (stop : Nat) (fits : stop ≤ b := by decide +kernel) : Score 0 stop where
-  ordered := Nat.zero_le _
-  start := score.start
-  step t lo hi := score.step t lo (Nat.lt_of_lt_of_le hi fits)
-
 structure Cursor (score : Score a b) (tick : Nat) where
   private mk ::
   private player : Player

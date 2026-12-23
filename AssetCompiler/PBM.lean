@@ -1,4 +1,5 @@
 import AssetCompiler.Data
+import Second.Embedded
 
 open Second
 

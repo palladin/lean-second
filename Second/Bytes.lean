@@ -1,5 +1,4 @@
 module
-public import Std
 
 public section
 
