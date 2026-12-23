@@ -90,13 +90,14 @@ private def sdlLinkArgs : IO (Array String) := do
   if Platform.isOSX then
     let platform ← macOSPlatform
     let archive ← sdlLibrary "libSDL2.a"
-    if ← archive.pathExists then
-      let sdk ← IO.Process.run { cmd := "xcrun", args := #["--show-sdk-path"] }
-      let root := sdk.trimAscii.toString
-      let flags ← sdlFlags #["--static", "--libs-only-l", "--libs-only-other"]
-      let libs := flags.map fun arg => if arg == "-lSDL2" then archive.toString else arg
-      return libs ++ #["-F" ++ root ++ "/System/Library/Frameworks", "-L" ++ root ++ "/usr/lib", platform]
-    return (← sdlFlags #["--libs"]) ++ #[platform]
+    let libs ← if ← archive.pathExists then do
+        let flags ← sdlFlags #["--static", "--libs-only-l", "--libs-only-other"]
+        pure <| flags.map fun arg => if arg == "-lSDL2" then archive.toString else arg
+      else sdlFlags #["--libs"]
+    -- Both static SDL2 and the shared compatibility library can request Cocoa.
+    let sdk ← IO.Process.run { cmd := "xcrun", args := #["--show-sdk-path"] }
+    let root := sdk.trimAscii.toString
+    return libs ++ #["-F" ++ root ++ "/System/Library/Frameworks", "-L" ++ root ++ "/usr/lib", platform]
   sdlFlags #["--libs"]
 
 input_file sdlSource where

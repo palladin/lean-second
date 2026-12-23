@@ -27,10 +27,18 @@ Use the [pinned Lean toolchain](lean-toolchain). On Debian or Ubuntu, install th
 sudo apt install build-essential pkg-config libsdl2-dev python3
 ```
 
-On macOS, install the Xcode command line tools, `pkg-config` and SDL2. From the repository root on either system, build the player and try two seconds of the tunnel with sound.
+On macOS, install the Xcode command line tools. To use the same static SDL2 build as CI, run these commands from the repository root. The script verifies the source archive and installs SDL2 under `.lake/sdl2`.
 
 ```sh
-lake build second
+brew install pkgconf
+bash tools/build_sdl2_macos.sh
+export PKG_CONFIG_PATH="$PWD/.lake/sdl2/lib/pkgconfig"
+```
+
+From the repository root on either system, build the player and try two seconds of the tunnel with sound.
+
+```sh
+lake --reconfigure build second
 lake exe second --short --part tunneli --ticks 140
 ```
 

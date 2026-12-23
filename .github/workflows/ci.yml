@@ -40,7 +40,10 @@ jobs:
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
-        run: brew install pkgconf sdl2
+        run: |
+          brew install pkgconf
+          bash tools/build_sdl2_macos.sh
+          echo "PKG_CONFIG_PATH=$GITHUB_WORKSPACE/.lake/sdl2/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Install Lean from lean-toolchain
         uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
@@ -50,7 +53,7 @@ jobs:
           use-github-cache: false
 
       - name: Build the library, player, frame exporter and tests
-        run: lake build Second second frames tests
+        run: lake --reconfigure build Second second frames tests
 
       - name: Test full, short and hidden playback
         run: lake test
