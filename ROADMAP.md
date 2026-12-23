@@ -1,12 +1,12 @@
 # Second Reality in Lean — finish checklist
 
-**Estimated readiness for 1.0 is 96%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The [soundtrack comparison](PORTS.md#measuring-the-soundtrack) covers both modules and the final fade. The four remaining items concern live playback, performance, packaging and release.
+**Estimated readiness for 1.0 is 98%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The [soundtrack comparison](PORTS.md#measuring-the-soundtrack) covers both modules and the final fade. The [live run](PORTS.md#measurements-on-the-target-mac) completed all 69,005 ticks on the target Mac. Packaging and release remain open.
 
 This plan targets a faithful, maintainable Lean port on the current macOS and SDL2 setup. Keep rendering and mixing pure, give effects typed inputs, and keep device I/O in the interpreters. Byte-for-byte proof, cycle-accurate PC emulation and additional platforms are outside this milestone.
 
 ## How the estimate works
 
-The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 92% after the visual corrections at `437f509` and 94% after the type review and playback checks at `840ae23`. Audio fidelity and timing each add one point. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
+The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 92% after the visual corrections at `437f509`, 94% after the type review at `840ae23` and 96% after the soundtrack checks at `6b7161a`. Live playback and performance each add one point. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
 
 | Area | Earned | Weight | Evidence | Open items |
 | --- | ---: | ---: | --- | --- |
@@ -15,8 +15,8 @@ The weights reflect the importance of each area to this port. The estimate rose 
 | Visual fidelity and scheduling | 25 | 25 | All 68,993 complete pictures and every recorded row of 12 partial scans match in refresh order. All 18 cuts checked. | — |
 | Music and synchronization | 15 | 15 | Both modules and the reprise measured against the recording. The 47,259,652 output pairs preserve chapter audio, module changes and the final cutoff. | — |
 | Regression testing | 10 | 10 | Clean build, malformed input checks, full headless runs, 75 video seeks, chapter audio comparisons and repeatable video measurements. | — |
-| Live player and delivery | 6 | 10 | Local app, controls, chapter selection, snapshot and WAV export exist. SDL smoke tests passed with dummy devices. | 12–15 |
-| **Total** | **96** | **100** | | **4 open** |
+| Live player and delivery | 8 | 10 | Full run on Metal and CoreAudio, control and timing checks, chapter starts and SDL output comparisons. | 14–15 |
+| **Total** | **98** | **100** | | **2 open** |
 
 ## Checklist in recommended order
 
@@ -42,8 +42,8 @@ The weights reflect the importance of each area to this port. The estimate rose 
 
 ### Live playback and delivery
 
-- [ ] **12. Exercise the [SDL player](native/sdl.c) on real devices.** Run the full show with audio and check muted timing, pause and resume, resize, fullscreen, aspect ratio, chapter starts, early exit and normal shutdown. Check that the last queued audio plays and no transition freezes.
-- [ ] **13. Measure performance on the target Mac.** Record cold startup, peak memory, frame times, skipped repaints and audio underruns. Investigate sustained misses against the 14.27 ms refresh interval. Repeat on the heaviest scenes and verify that playback recovers without losing simulation or audio steps.
+- [x] **12. Exercise the [SDL player](native/sdl.c) on real devices.** Played the full show with sound. Checked the muted clock, pause and resume, resize, fullscreen, 4:3 borders, early exit and final drain. The [SDL tests](tools/check_sdl.py) check every chapter start, very short clips, the starfield and a stalled device.
+- [x] **13. Measure performance on the target Mac.** [Measured](PORTS.md#measurements-on-the-target-mac) startup, memory, frame times, skipped repaints and queue depth. Increased the reserve to three refreshes after a shortage in terrain. Both the full show and the terrain and city repeats kept audio queued. A simulated stall recovered without losing any simulation or audio steps.
 - [ ] **14. Reproduce the app from a clean checkout.** Document or script the package build. Launch outside the source directory without the source assets or reference archive. Verify dependencies, app signature, controls, `--list`, invalid arguments, snapshot and WAV output. Include the [original notice](notices/FutureCrew-UNLICENSE.txt) and review attribution.
 - [ ] **15. Close out the release.** Keep the [README](README.md) placeholder until release preparation. Then add concise build, run and control instructions. Update [PORTS.md](PORTS.md) with the final measurements and known limits. Run `lake build second tests`, `lake test` and the real-device checks on the same revision. Record the revision and results.
 

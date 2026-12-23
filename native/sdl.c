@@ -16,7 +16,8 @@ static SDL_Renderer *renderer;
 static SDL_Texture *texture;
 static SDL_AudioDeviceID device;
 static uint32_t width, height, rate;
-static uint64_t origin;
+static uint32_t period_ms;
+static uint64_t origin, reserve;
 static int playing;
 
 static lean_obj_res ok(int value) {
@@ -40,8 +41,9 @@ static void shutdown_sdl(void) {
     width = height = playing = origin = 0;
 }
 
-LEAN_EXPORT lean_obj_res second_open(uint32_t hz, uint8_t mute, uint8_t fullscreen) {
+LEAN_EXPORT lean_obj_res second_open(uint32_t hz, uint32_t reserve_pairs, uint8_t mute, uint8_t fullscreen) {
     rate = hz;
+    reserve = 4ull * reserve_pairs;
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
     if (SDL_Init(SDL_INIT_VIDEO | (mute ? 0 : SDL_INIT_AUDIO)) != 0) goto fail;
@@ -58,8 +60,10 @@ LEAN_EXPORT lean_obj_res second_open(uint32_t hz, uint8_t mute, uint8_t fullscre
         spec.format = AUDIO_S16LSB;
         spec.channels = 2;
         spec.samples = 512;
-        device = SDL_OpenAudioDevice(NULL, 0, &spec, NULL, 0);
+        SDL_AudioSpec actual;
+        device = SDL_OpenAudioDevice(NULL, 0, &spec, &actual, 0);
         if (!device) goto fail;
+        period_ms = (1000u * actual.samples + hz - 1) / hz;
     }
     return ok(0);
 fail: {
@@ -94,57 +98,81 @@ static int events(void) {
                 switch (e.key.keysym.sym) {
                 case SDLK_ESCAPE: return 0;
                 case SDLK_f:
-                    SDL_SetWindowFullscreen(window, SDL_GetWindowFlags(window) &
-                        SDL_WINDOW_FULLSCREEN ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    if (SDL_SetWindowFullscreen(window, SDL_GetWindowFlags(window) &
+                        SDL_WINDOW_FULLSCREEN ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP) < 0)
+                        return -1;
                     break;
                 case SDLK_SPACE:
                     if (paused) {
-                        origin += SDL_GetPerformanceCounter() - paused;
+                        if (origin) origin += SDL_GetPerformanceCounter() - paused;
                         paused = 0;
                     } else paused = SDL_GetPerformanceCounter();
                     if (device && playing) SDL_PauseAudioDevice(device, paused != 0);
                     break;
                 }
             }
-            if (paused && e.type == SDL_WINDOWEVENT && texture) paint();
+            if (paused && e.type == SDL_WINDOWEVENT && texture && paint() < 0) return -1;
         }
         if (paused) SDL_Delay(10);
     } while (paused);
     return 1;
 }
 
-LEAN_EXPORT lean_obj_res second_present(uint64_t sample, uint32_t w, uint32_t h,
+// A disconnected device can leave the queue unchanged even when its status
+// still reads PLAYING. Measure lack of progress, not the total wait time.
+static int wait_for_audio(uint64_t limit) {
+    uint32_t previous = SDL_GetQueuedAudioSize(device);
+    uint32_t changed = SDL_GetTicks();
+    while (previous > limit) {
+        if (SDL_GetAudioDeviceStatus(device) != SDL_AUDIO_PLAYING ||
+            SDL_GetTicks() - changed >= 1000)
+            return SDL_SetError("Audio device stopped consuming samples");
+        SDL_Delay(1);
+        uint32_t queued = SDL_GetQueuedAudioSize(device);
+        if (queued < previous) changed = SDL_GetTicks();
+        previous = queued;
+    }
+    return 0;
+}
+
+static uint64_t deadline(uint64_t sample) {
+    return origin + sample * SDL_GetPerformanceFrequency() / rate;
+}
+
+static uint64_t wait_until(uint64_t sample) {
+    uint64_t due = deadline(sample);
+    uint64_t now;
+    while ((now = SDL_GetPerformanceCounter()) < due) SDL_Delay(1);
+    return now;
+}
+
+LEAN_EXPORT lean_obj_res second_present(uint64_t first, uint64_t stop, uint32_t w, uint32_t h,
         b_lean_obj_arg rgb, b_lean_obj_arg pcm) {
+    size_t size = lean_sarray_size(pcm);
     if (!w || !h || w > 4096 || h > 4096 || lean_sarray_size(rgb) != 3*w*h ||
-        lean_sarray_size(pcm) % 4 || lean_sarray_size(pcm) > UINT32_MAX) {
+        first >= stop || size % 4 || size > UINT32_MAX || size / 4 != (device ? stop - first : 0)) {
         SDL_SetError("Invalid raster or PCM length");
         return error();
     }
-    if (!events()) return ok(0);
+    int status = events();
+    if (status < 0) return error();
+    if (!status) return ok(0);
     if (device) {
-        // Keep two blocks in reserve. When presentation falls behind, skip
-        // a repaint, never a simulation step or an audio block.
-        uint32_t bytes = (uint32_t)lean_sarray_size(pcm);
-        while (playing && SDL_GetQueuedAudioSize(device) > 2 * bytes) {
-            if (SDL_GetAudioDeviceStatus(device) != SDL_AUDIO_PLAYING) {
-                SDL_SetError("Audio device stopped");
-                return error();
-            }
-            SDL_Delay(1);
-        }
-        int late = playing && SDL_GetQueuedAudioSize(device) < bytes;
+        // A 60 Hz present can block for longer than a 70 Hz tick.
+        // Skip a repaint if this block cannot replenish the reserve.
+        uint32_t bytes = (uint32_t)size;
+        if (playing && wait_for_audio(reserve) < 0) return error();
+        int late = playing && SDL_GetQueuedAudioSize(device) + (uint64_t)bytes < reserve;
         if (SDL_QueueAudio(device, lean_sarray_cptr(pcm), bytes) < 0) return error();
-        if (!playing && SDL_GetQueuedAudioSize(device) >= 2 * bytes) {
+        if (!playing && SDL_GetQueuedAudioSize(device) >= reserve) {
             SDL_PauseAudioDevice(device, 0);
             playing = 1;
         }
         if (late) return ok(1);
     } else {
         if (!origin) origin = SDL_GetPerformanceCounter();
-        uint64_t due = origin + sample * SDL_GetPerformanceFrequency() / rate;
-        while (SDL_GetPerformanceCounter() < due) SDL_Delay(1);
-        if (SDL_GetPerformanceCounter() - due > SDL_GetPerformanceFrequency() / 30)
-            return ok(1);
+        // A frame expires as soon as the following block is due.
+        if (wait_until(first) >= deadline(stop)) return ok(1);
     }
     if (w != width || h != height) {
         if (texture) SDL_DestroyTexture(texture);
@@ -158,12 +186,22 @@ LEAN_EXPORT lean_obj_res second_present(uint64_t sample, uint32_t w, uint32_t h,
     return ok(1);
 }
 
-LEAN_EXPORT lean_obj_res second_close(void) {
+LEAN_EXPORT lean_obj_res second_finish(uint64_t elapsed) {
     if (device) {
-        SDL_PauseAudioDevice(device, 0);
-        while (SDL_GetQueuedAudioSize(device) &&
-               SDL_GetAudioDeviceStatus(device) == SDL_AUDIO_PLAYING) SDL_Delay(1);
+        if (SDL_GetQueuedAudioSize(device)) {
+            // A short excerpt may end before reaching the startup reserve.
+            if (!playing) SDL_PauseAudioDevice(device, 0);
+            if (wait_for_audio(0) < 0) return error();
+        }
+        // Empty means handed to the driver. Allow its last buffer to play.
+        if (elapsed) SDL_Delay(period_ms);
+    } else if (origin) {
+        wait_until(elapsed);
     }
+    return ok(0);
+}
+
+LEAN_EXPORT lean_obj_res second_close(void) {
     shutdown_sdl();
     return ok(0);
 }

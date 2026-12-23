@@ -246,6 +246,43 @@ The reprise starts at order 18. The jump command and the first row of order 33 f
 
 The recorded picture timestamps run ahead of the nominal 70.086 Hz schedule by 4.049 ms at the reprise, 7.110 ms at the jump and 8.292 ms at the fade. A double interval between scans 68,989 and 68,990 leaves the final scan 5.967 ms late. These measurements cover the exported soundtrack and the recording used to tune the buffer schedule. Live SDL device latency remains unmeasured.
 
+## Live playback on macOS
+
+The [Lean interpreter](Second/SDL.lean) asks for three refreshes of audio in reserve. The absolute clock gives 2,054 stereo pairs at 48 kHz. Multiplying one block by three gives either 2,052 or 2,055, which can postpone startup by one refresh. The [SDL bridge](native/sdl.c) submits each block and skips a repaint if the queue would still be below the reserve. A 60 Hz display cannot present every 70.086 Hz refresh.
+
+Lean gives SDL the start and end of each block. With sound enabled, SDL checks the PCM length against that interval. With `--mute` the performance counter sets the pace and each picture expires when the next block is due. Both clocks stop during a pause.
+
+On completion, the interpreter starts any excerpt shorter than the reserve, drains the queue and allows one more device buffer time for the last samples. Muted playback waits for the end of the last block. Cancellation closes the device directly, so Escape during a pause cannot restart the music. A queue that needs to drain but makes no progress for one second raises a device error.
+
+Run the optional [SDL checks](tools/check_sdl.py) with Python 3 and an SDL2 build that includes the dummy video and disk audio drivers.
+
+```sh
+python3 -B tools/check_sdl.py
+```
+
+The checks play the first 35 ticks of each chapter in both cuts, the hidden starfield and excerpts of one, two and three ticks. They compare SDL's raw stereo output against the headless WAV exports, allowing silent padding at either end and requiring an uninterrupted match inside each interval. They also check muted pacing and a stalled audio device. These tests run without a display, speakers or reference archive.
+
+### Measurements on the target Mac
+
+The full windowed run used SDL 2.32.10 with Cocoa, Metal and CoreAudio on Apple silicon. The 60 Hz display gave SDL a 1,920 × 1,440 drawable. A temporary diagnostic build recorded performance counters at the SDL boundary, queue depth immediately before each submission and calls to `SDL_RenderPresent`. Preparation covers the Lean work between successive calls to the bridge, including conversion to RGB and PCM. The regular player has no tracing code.
+
+| Full show | Measurement |
+| --- | ---: |
+| Fresh process to first completed presentation | 477 ms |
+| Wall time including startup and shutdown | 985.26 s |
+| Process CPU time, user plus system | 243.19 s |
+| Peak resident memory / peak footprint | 428.7 / 480.4 MiB |
+| Frame preparation, median / 99th percentile / maximum | 2.20 / 5.25 / 9.78 ms |
+| Repaints submitted / skipped | 63,204 / 5,801 |
+| Longest repaint interval across the 18 cuts | 24.39 ms |
+| Smallest observed queue after startup | 655 stereo pairs |
+
+All 69,005 steps submitted their expected audio in order. The queue drained the final 2,564 pairs and closed after 47,259,652 pairs in total. Every queue reading after startup and before the final drain showed data remaining. The consumed count stayed aligned to 512-pair device buffers. These observations cover SDL's queue. They cannot detect a fault further downstream or measure the exact moment the speakers emit a sample. Likewise a presentation call can be coalesced with another before display.
+
+No preparation exceeded the 14.27 ms interval. Metal presentation could block for a refresh or more. At most two consecutive repaints were skipped. On the original two-block reserve, the terrain test ran short by three pairs. With three blocks, repeat runs of 1,450 ticks each in terrain and the city kept at least 561 and 641 pairs queued respectively. In a separate test a 105 ms stall exhausted the simulated queue. Playback recovered after two skipped repaints and submitted every block.
+
+The full run preceded the final muted deadline and PCM length checks. A subsequent 500-tick terrain run submitted all 342,436 pairs. A 350-tick muted run took 4.999 s against a 4.994 s target. In separate runs, SDL events exercised Space, F, Escape and window close. Pausing preserved the queued samples, and quitting while paused left the device paused. Reading back the renderer confirmed centered 4:3 output to the nearest pixel with black borders in wide, tall and fullscreen windows.
+
 ## Repeating the video comparison
 
 From the project root, run the [comparison tool](tools/compare.py) with Python 3, NumPy and the `zstd` command available. The [optional Lean interpreter](tools/Frames.lean) streams the normal show or the selected chapter. Neither the player nor `lake test` needs these comparison dependencies.
