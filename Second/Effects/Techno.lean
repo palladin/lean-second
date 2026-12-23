@@ -19,13 +19,18 @@ private def interference (n : Nat) : Palette := Vector.ofFn fun i =>
   ⟨c, g, c⟩
 
 private def origin (a : Nat) : Fin 129 :=
-  ⟨min 128 (64 + Trig.oscillate (.ofSteps a) 256 / 4).toNat, by omega⟩
+  let radius := BoundedFixed.constant (u := .pixel) (f := 0) 64
+  (radius.add ((radius.scale (Trig.sin (.ofSteps a))).down 0)).toFin 129
 
 private def ripple (n y : Nat) : Fin 321 :=
-  let x := 89 + (origin (211+7*n)).val
-  let depth := min 15 ((n-350)/16)
-  let wave := Trig.oscillate (.ofSteps (7*(n+1) + 9*(y+1))) 256 / 8
-  ⟨min 320 (x + (wave * depth).tdiv 15).toNat, by omega⟩
+  let x := (BoundedFixed.constant (u := .pixel) (f := 0) 89).add
+    (.ofFin (origin (211+7*n)))
+  let depth : BoundedFixed .scalar 0 0 15 := .ofScaled (min 15 ((n-350)/16) : Nat)
+  let phase := Trig.sin (.ofSteps (7*(n+1) + 9*(y+1)))
+  let radius := BoundedFixed.constant (u := .pixel) (f := 0) 32
+  -- The shift rounds down before the signed division truncates.
+  let wave := (radius.scale phase).down 0
+  (x.add ((wave.scale depth).divBy 15)).toFin 321
 
 /-- A row of the viewport fits at every origin in the larger map. -/
 private def scan (base overlay : Map) (n : Nat) : Pixels 320 200 := Id.run do
@@ -58,13 +63,12 @@ private def flashPage (base overlay : Map) : Pixels 320 200 := Id.run do
     let left := 96 + (origin (5*n)).val
     let top := 36 + (origin (5*n+256)).val
     let row := y-top
-    if row ≥ 200 then continue
-    let src := 640*(36+(origin (211+7*n+256)).val+row) + (ripple n row).val
-    let first := left/8*8
-    for hi : i in [first-x:min 320 (first+352-x)] do
-      have : i < min 320 (first+352-x) := hi.upper
-      let addr := src+x+i-left
-      if h : addr < 640*400 then
+    if h : row < 200 then
+      let src := 640*(36+(origin (211+7*n+256)).val+row) + (ripple n row).val
+      let first := left/8*8
+      for hi : i in [first-x:min 320 (first+352-x)] do
+        have : i < min 320 (first+352-x) := hi.upper
+        let addr := src+x+i-left
         line := line.set i (base[640*y+x+i] ||| overlay[addr]) (by omega)
   return pixels.extract 320 64000 ++ line
 

@@ -46,13 +46,13 @@ private def motion : Vector Spring 129 := Id.run do
     path := path.set i spring h.upper
   return path
 
-private def bounds (t : Nat) : Int × Int :=
-  if t < 87 then
-    let elapsed := t-2
+private def bounds (t : Fin 785) : Int × Int :=
+  if t.val < 87 then
+    let elapsed := t.val-2
     let offset : Int := (25600 - 64*elapsed - 3*elapsed*(elapsed-1) : Nat) / 64
     (-offset, 400-offset)
   else
-    let age := min 511 (t-86)
+    let age := min 511 (t.val-86)
     let a := motion.get ⟨age/4, by omega⟩
     let b := motion.get ⟨age/4+1, by omega⟩
     let mix (l r : Height) :=
@@ -66,14 +66,16 @@ private structure Row where
   radius : Fin 128
   deriving BEq
 
-private structure Line where
-  key : Option Row := none
-  visible : Bool := false
+private inductive Line where
+  | empty
+  | visible (key : Row)
+  | cleared (key : Row)
+  deriving BEq
 
 private abbrev Cache := Vector Line 400
 private abbrev Page := Pixels 320 400
 private def blank : Page := .replicate _ 0
-private def empty : Cache := .replicate _ {}
+private def empty : Cache := .replicate _ .empty
 
 private def stretch (v : Fin 400) (compression : Int) : Row :=
   let phase := v.val*32/25
@@ -107,11 +109,11 @@ private def deform (picture : Logo.Picture) (top bottom : Int) (cache : Cache) :
     if h : 0 ≤ row ∧ row.toNat < height then
       let v := Logo.rescale 400 (⟨row.toNat, h.2⟩ : Fin height)
       let key := stretch v compression
-      if !cache[y].visible && cache[y].key == some key then continue
-      keys := keys.set y.val ⟨some key,true⟩
+      if cache[y] == .cleared key then continue
+      keys := keys.set y.val (.visible key)
       pixels := paint picture pixels y key
-    else if cache[y].visible then
-      keys := keys.set y.val {cache[y] with visible := false}
+    else if let .visible key := cache[y] then
+      keys := keys.set y.val (.cleared key)
   return (pixels, keys)
 
 def hold (picture : Logo.Picture) : Logo.Picture :=
@@ -120,7 +122,7 @@ def hold (picture : Logo.Picture) : Logo.Picture :=
 def scene (picture : Logo.Picture) : Scene 785 :=
   let colors := (PanicEnd.colors picture).set 64 .black
   Scene.stateful empty fun t state =>
-    let (a,b) := bounds t.val
+    let (a,b) := bounds t
     -- The initial drop uses a plain copy. Only the spring uses the scaler.
     let (page,keys) := deform picture a b state
     (⟨320,400,page,colors⟩,if t.val < 87 then empty else keys)

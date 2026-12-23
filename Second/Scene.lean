@@ -22,6 +22,10 @@ def frameAt (s : Scene n) (t : Fin n) : Frame :=
 def draw (render : Fin n → Frame) : Scene n :=
   ⟨fun _ => Unit, fun _ => (), fun t _ => (render t, ())⟩
 
+/-- A still owns exactly the requested number of refreshes. -/
+def hold (ticks : Nat) (frame : Frame) : Scene ticks :=
+  draw fun _ => frame
+
 /-- Replay only as far as the requested boundary. The accumulator
     changes type at every step, just as it does in streaming playback. -/
 def indexed (State : Fin (n+1) → Type) (initial : State 0)
@@ -92,6 +96,15 @@ def seq (a : Scene n) (b : Scene m) : Scene (n+m) where
       have advance : localTick.succ = (⟨t.val+1-n,by omega⟩ : Fin (m+1)) :=
         Fin.ext (Nat.succ_sub past).symm
       (frame,.right (Nat.le_succ_of_le past) (advance ▸ next))
+
+/-- Assemble a sequence of unequal lengths. Each part receives its own
+    local clock and only the active part owns playback state. -/
+def series (duration : α → Nat) (part : (i : α) → Scene (duration i)) :
+    (items : List α) → Scene (items.map duration).sum
+  | [] => draw Fin.elim0
+  | i :: rest => by
+    rw [List.map_cons, List.sum_cons]
+    exact (part i).seq (series duration part rest)
 
 end Scene
 end Second

@@ -1,4 +1,5 @@
 import Second.Scene
+import Second.Display
 import Second.Flight.Schedule
 import Second.Flight.Render
 
@@ -15,9 +16,9 @@ private def transfer (old : Pixels 320 400) (pad : Page) : Pixels 320 400 :=
     let x := i.val % 320
     let address := 73248 + 704*y + x
     if first : i.val < 64000 then pad[i.val] &&& 63
-    else if before : address < 262144 then old[i.val + 10*320]'(by omega)
-    else if page : address - 262144 < 64000 then pad[address - 262144] &&& 63
-    else 0
+    else if before : address < Display.Aperture.planar.size then
+      old[i.val + 10*320]'(by change address < 262144 at before; omega)
+    else Display.Aperture.read .planar pad address &&& 63
 
 /-- In the first linear scan the bottom 16 lines still have only plane
     three enabled. Its leading 16 bytes retain the landscape. -/

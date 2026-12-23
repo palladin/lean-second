@@ -2,6 +2,22 @@ import Second.Video
 
 namespace Second.Display
 
+/-- In a linear mode the scan address wraps at one 64 KiB segment.
+    Interleaving four planes makes four times as many bytes visible. -/
+inductive Aperture where
+  | linear | planar
+
+def Aperture.size : Aperture → Nat
+  | .linear => 65536
+  | .planar => 4 * 65536
+
+/-- The unused tail of an aperture scans as zero. The address counter
+    wraps at the hardware boundary even for a shorter image. -/
+@[inline] def Aperture.read (mode : Aperture) (image : Vector UInt8 n) (address : Nat)
+    (_fits : n ≤ mode.size := by decide) : UInt8 :=
+  let index := address % mode.size
+  if h : index < n then image[index] else 0
+
 /-- The 256-color mode starts with the 16 text colors, 16 grays,
     nine 24-hue ramps, then eight black entries. Effects often update
     only part of the DAC and read back the rest for a fade. -/

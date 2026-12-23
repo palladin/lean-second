@@ -131,7 +131,8 @@ private def background (pos : Nat) : Fin 188 :=
   let y := pos / 320
   if y < 100 then 0 else if h : y < 200 then ⟨64 + y - 100,by omega⟩ else 187
 
-private def floor : Page := Vector.ofFn fun i => (background i.val).val.toUInt8
+private def floor : Page := Vector.ofFn fun i =>
+  UInt8.ofNatLT (background i.val).val (by unfold UInt8.size; omega)
 
 /-- On a rejected projection the last two bytes read by the body
     restore become the next shadow address, in little-endian order. -/
@@ -144,7 +145,7 @@ private def palette : Palette := Vector.ofFn fun i =>
   let k := i.val
   if k < 64 then
     let light := 100 + k/4 * 9
-    let shade (v : Nat) := Fin.ofNat 64 (v * light / 256)
+    let shade (v : Nat) := Color.dac (v * light / 256)
     match k % 4 with
     | 1 => ⟨4, shade 25, shade 30⟩
     | 2 => ⟨8, shade 40, shade 45⟩
@@ -152,19 +153,19 @@ private def palette : Palette := Vector.ofFn fun i =>
     | _ => .black
   else if k < 164 then
     let c := 64 - 256 / (k - 64 + 4)
-    .gray (Fin.ofNat 64 (c*c / 256))
+    .gray (Color.dac (c*c / 256))
   else if k == 255 then ⟨31,0,15⟩
   else Display.mode13[i]
 
-private def lighting (tick : Nat) : Palette :=
-  let frame := tick - 130
-  if tick < 130 then
-    palette.map fun c => c.map fun v => Fin.ofNat 64 (v.val - (65 - (tick+1)/2))
+private def lighting (tick : Fin 2580) : Palette :=
+  let frame := tick.val - 130
+  if tick.val < 130 then
+    palette.map fun c => c.map fun v => ⟨v.val - (65 - (tick.val+1)/2),by omega⟩
   else if frame < 2360 then palette
   else if frame < 2400 then
-    let lift (v : Fin 64) (n : Nat) := Fin.ofNat 64 (min 63 (v.val + n*(frame-2360)))
+    let lift (v : Fin 64) (n : Nat) := Color.dac (v.val + n*(frame-2360))
     palette.map fun c => ⟨lift c.r 3, lift c.g 3, lift c.b 4⟩
-  else .replicate 256 (.gray (Fin.ofNat 64 (63 - 2*(frame-2400))))
+  else .replicate 256 (.gray ⟨63 - 2*(frame-2400),by omega⟩)
 
 /-- Eight store positions per slot. The two shadow stores precede
     three rows of background restoration and three rows of new pixels. -/
@@ -186,7 +187,7 @@ private def eraseBody (w : Writer stores σ) (slot : Fin 512) (base : Address) :
 private def ball (w : Writer stores σ) (slot : Fin 512) (base : Address) (depth : Depth) :
     StateM σ Unit := do
   let shade := (((depth.down 0).whole / 64 - 31)*3).tdiv 4 + 8
-  let rim := (2 + 4 * (15 - min 15 shade.toNat)).toUInt8
+  let rim := UInt8.ofNatLT (2 + 4 * (15 - min 15 shade.toNat)) (by unfold UInt8.size; omega)
   let pair (part : Fin 8) (offset : Nat) (a b : UInt8) : StateM σ Unit := do
     let k := store slot part
     w.write k (base.val+offset) a
@@ -256,7 +257,7 @@ def simulation (timing : Timing) : Scene 2450 :=
   let deadlines := timing ++ Vector.replicate 8 (Fin.last stores)
   Scene.indexed (fun t => State t.val) {} fun t state =>
     let (next,pages) := (paint (scan deadlines[t]) t state.cloud).run ⟨state.page,state.page⟩
-    (⟨320,200,pages.visible,lighting (130+t.val)⟩, ⟨next,pages.memory⟩)
+    (⟨320,200,pages.visible,lighting ⟨130+t.val,by omega⟩⟩, ⟨next,pages.memory⟩)
 
 def scene (timing : Timing) : Scene 2580 :=
   -- The cube's tripled rows persist for two black refreshes.
@@ -264,7 +265,7 @@ def scene (timing : Timing) : Scene 2580 :=
     floor[320*(i.val/960) + i.val%320]
   let lead : Scene 130 := Scene.draw fun t =>
     if t.val < 2 then ⟨320,400,transfer,.replicate _ .black⟩
-    else ⟨320,200,floor,lighting t.val⟩
+    else ⟨320,200,floor,lighting (t.castLE (by decide))⟩
   lead.seq (simulation timing)
 
 end Second.Balls

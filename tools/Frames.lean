@@ -51,13 +51,11 @@ private def lensStores (out : IO.FS.Stream) : IO Unit := do
   for i in List.finRange 715 do
     send out ((Lens.paint portrait source i (record Lens.stores)).run .empty).2
 
-private def scrollStores (out : IO.FS.Stream) (l : Scroll.Layout) (art : Scroll.Art l)
-    (fits : l.start + l.draws ≤ l.ticks := by decide) : IO Unit := do
+private def scrollStores (out : IO.FS.Stream) (l : Scroll.Layout) (art : Scroll.Art l) : IO Unit := do
   let writer := record l.stores (by unfold Scroll.Layout.stores; split <;> decide) 2
   out.write ⟨art.back.toArray⟩
   for i in List.finRange l.draws do
-    let tick : Fin l.ticks := ⟨l.start+i.val,by omega⟩
-    send out ((Scroll.paint art tick writer).run .empty).2
+    send out ((Scroll.paint art i writer).run .empty).2
 
 /-- A span merge is ordered by address and changes each byte at most
     once. Adjacent completed pages give the full sequence of changes. -/

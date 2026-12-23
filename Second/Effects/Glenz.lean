@@ -1,5 +1,6 @@
 import Second.Effects.Logo
 import Second.Assets
+import Second.Display
 import Second.Glenz.Raster
 
 namespace Second.Glenz
@@ -69,8 +70,7 @@ private def wipe (title : Logo.Picture) (t : Nat) : Frame :=
     wraps at the 64 KiB VGA aperture. -/
 private def switching (page : Page) (palette : Palette) : Frame :=
   let pixels : Pixels 320 400 := Vector.ofFn fun i =>
-    let offset := i.val % 65536
-    if h : offset < 320*200 then page[offset] else 0
+    Display.Aperture.read .linear page i.val
   ⟨320,400,pixels,palette⟩
 
 private def entrance (title : Logo.Picture) (board : Platform) (settled : Page) : Scene 912 :=

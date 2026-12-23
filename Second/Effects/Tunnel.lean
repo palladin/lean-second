@@ -25,25 +25,32 @@ private def palette : Palette := Vector.ofFn fun i =>
     fails, the unmodified column still becomes the next erase address.
     Clipped rows instead use a base just past the visible page. -/
 inductive Destination where
-  | clipped (column : Fin 65536)
-  | plot (address : Fin 65536)
+  | outsideColumn (x : Fin 65536) (clipped : 320 ≤ x.val)
+  | outsideRow (x : Fin 320)
+  | plot (address : Address)
+
+def Destination.erase : Destination → Fin 65536
+  | .outsideColumn x _ => x
+  | .outsideRow x => ⟨64000 + x.val,by omega⟩
+  | .plot dst => dst.castLE (by decide)
 
 def project (p shift : Point) : Destination :=
   let x := (p.1 + shift.1).whole.toFin
   let y := (p.2 + shift.2).whole.toNat
-  if h : x.val < 320 then .plot ⟨320 * min y 200 + x.val, by omega⟩
-  else .clipped x
+  if hx : x.val < 320 then
+    if hy : y < 200 then .plot ⟨320*y+x.val,by omega⟩
+    else .outsideRow ⟨x.val,hx⟩
+  else .outsideColumn x (by omega)
 
 private def stroke (writer : Writer stores σ) (slot : Fin 71) (shape : Circle)
     (shift : Point) (ink : UInt8) (old : Trail) : StateM σ Trail :=
   Vector.ofFnM fun i => do
     let k := 2 * (64 * slot.val + i.val)
     writer.write ⟨k,by unfold stores; omega⟩ old[i].val 0
-    match project shape[i] shift with
-    | .clipped column => return column
-    | .plot dst =>
-      writer.write ⟨k+1,by unfold stores; omega⟩ dst.val ink
-      return dst
+    let dest := project shape[i] shift
+    if let .plot dst := dest then
+      modify (writer.put ⟨k+1,by unfold stores; omega⟩ dst ink)
+    return dest.erase
 
 /-- The retail loop visits depths 74 through 4. The last two rings
     still erase their old positions even when every point is clipped.

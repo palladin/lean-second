@@ -1,22 +1,22 @@
 # Second Reality in Lean — finish checklist
 
-**Estimated readiness for 1.0 is 92%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The biggest unverified part of the player is an uninterrupted run on a real display and audio device.
+**Estimated readiness for 1.0 is 94%.** All 19 chapters match the supplied recording in refresh order at every displayed pixel we can compare. The next steps are to measure the soundtrack against the recording and verify live playback on a real display and audio device.
 
 This plan targets a faithful, maintainable Lean port on the current macOS and SDL2 setup. Keep rendering and mixing pure, give effects typed inputs, and keep device I/O in the interpreters. Byte-for-byte proof, cycle-accurate PC emulation and additional platforms are outside this milestone.
 
 ## How the estimate works
 
-The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 88% after the comparison tool and Glenz changes, to 89% after Plasma and the cube, to 90% after particles and the tunnel, and to 92% after the cuts and remaining visual corrections. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
+The weights reflect the importance of each area to this port. The estimate rose from 85% at `0ecb12d` to 92% after the visual corrections at `437f509`. The type review and the new playback checks each add one point. Each open item below accounts for one remaining point. The items vary in effort, so the score cannot predict hours left.
 
 | Area | Earned | Weight | Evidence | Open items |
 | --- | ---: | ---: | --- | --- |
 | Show and composition | 20 | 20 | All chapters, five-scene cut and hidden starfield play. Scene boundaries and audio blocks share the indexed timeline. | — |
-| Lean model and assets | 19 | 20 | Original formats are decoded at build time. Typed assets, bounded arithmetic, coordinate spaces, page states and checked glass bank ownership reach the renderer. | 8 |
+| Lean model and assets | 20 | 20 | Build-time asset decoding, typed arithmetic and clipping, bounded scene clocks, page states and checked glass bank ownership. | — |
 | Visual fidelity and scheduling | 25 | 25 | All 68,993 complete pictures and every recorded row of 12 partial scans match in refresh order. All 18 cuts checked. | — |
 | Music and synchronization | 13 | 15 | Both modules play. Chapter audio matches continuous playback. The full show produces 47,259,652 stereo pairs at 48 kHz. | 9–10 |
-| Regression testing | 9 | 10 | Clean build, rejection tests for malformed inputs, full headless runs, selected splice tests and repeatable video comparisons. | 11 |
+| Regression testing | 10 | 10 | Clean build, malformed input checks, full headless runs, 75 video seeks, chapter audio comparisons and repeatable video measurements. | — |
 | Live player and delivery | 6 | 10 | Local app, controls, chapter selection, snapshot and WAV export exist. SDL smoke tests passed with dummy devices. | 12–15 |
-| **Total** | **92** | **100** | | **8 open** |
+| **Total** | **94** | **100** | | **6 open** |
 
 ## Checklist in recommended order
 
@@ -32,13 +32,13 @@ The weights reflect the importance of each area to this port. The estimate rose 
 
 ### Lean design
 
-- [ ] **8. Finish the type and composition review.** Plasma stages, pan, per-row store counts and the cube’s visible-face rank now have finite types. Review the remaining effects for intentional word wrap, exact arithmetic, clamping and sentinel values. Preserve meaningful absence such as an off-screen point or a missing tracker event. Keep source parsing in [AssetCompiler](CompileAssets.lean) and device calls outside scenes.
+- [x] **8. Finish the type and composition review.** [Documented](PORTS.md#scene-boundaries-and-arithmetic) arithmetic, wrapping, clamping and clipping. The credits compose scenes of unequal lengths. Projection writes use a bounded clock, and the tunnel and ice cache distinguish real states. Asset parsing stays in [AssetCompiler](CompileAssets.lean) and device calls stay outside scenes. Native video output was unchanged across 69,005 ticks.
 
 ### Audio and regression coverage
 
 - [ ] **9. Check tracker and mixer fidelity against the recording.** Compare both modules at a common sample rate with one documented origin. Cover note delays, retriggers, pitch and volume slides, loop boundaries, stereo balance, clipping and resampling. Listen to the largest differences and add small tests for confirmed errors.
 - [ ] **10. Verify music-to-picture timing.** Check the two module restarts, reprise at order 18, jump to order 33, major visual beats, final fade and silence. Measure drift at the beginning, middle and end. Keep the nominal playback clock and recording timestamps explicit.
-- [ ] **11. Extend [automated checks](Tests.lean).** Compare video after seeking with sequential playback at every chapter start, both sides of each cut and representative mid-scene states. Retain the existing audio splice and malformed-asset tests. Exercise the short cut and hidden starfield independently. Add focused tests for the fixes above without requiring the reference archive.
+- [x] **11. Extend [automated checks](Tests.lean).** Compared dimensions, indices and palettes after seeking with sequential playback at each chapter’s first, middle and last tick. This covers both sides of every cut in 57 checks for the full show, 15 for the short cut and three for the starfield. The suite also checks arithmetic, display wrap, scene composition, audio splices and malformed assets without the reference archive.
 
 ### Live playback and delivery
 

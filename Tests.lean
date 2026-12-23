@@ -67,6 +67,10 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #guard_msgs (drop info) in
 #check_failure uncertain.ratio uncertain 16
 #guard_msgs (drop info) in
+#check_failure uncertain.divBy 0
+#guard_msgs (drop info) in
+#check_failure uncertain.divBy (-1)
+#guard_msgs (drop info) in
 #check_failure uncertain.widen (-32768) 32767
 #guard_msgs (drop info) in
 #check_failure (BoundedFixed.ofScaled 128 : BoundedFixed .pixel 0 (-128) 127)
@@ -80,6 +84,15 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #check_failure (fun (clip : Audio.Clip 1) (start : Fin 2) => { clip with repeatFrom := some start })
 #guard_msgs (drop info) in
 #check_failure (fun (clip : Audio.Clip 1) => { clip with pcm := AssetCompiler.Source.tunnel })
+#guard_msgs (drop info) in
+#check_failure Display.Aperture.read .linear (Vector.replicate 65537 (0 : UInt8)) 0
+#guard_msgs (drop info) in
+#check_failure Tunnel.Destination.plot (64000 : Fin 65536)
+#guard_msgs (drop info) in
+#check_failure (fun (art : Pam.Art) (pad : Pixels 320 400) (p : Palette) => Pam.scene art pad p)
+#guard_msgs (drop info) in
+#check_failure (fun (art : Scroll.Art Scroll.hills) (t : Fin 2024) =>
+  Scroll.paint (σ := Unit) art t)
 
 private def arithmetic : IO Unit := do
   let product : Fixed .pixel 30 Int64 := position.scale half
@@ -103,6 +116,10 @@ private def intervals : IO Unit := do
   let sum : BoundedFixed .shade 8 (-100) 300 := a.add b
   let difference : BoundedFixed .shade 8 0 400 := a.sub b
   expect (sum.toInt64 == .literal 180 && difference.toInt32 == .literal 220) "interval sums"
+  let wave : BoundedFixed .pixel 1 (-64) 64 := .ofScaled (-31)
+  let offset : BoundedFixed .pixel 0 (-2) 2 := (wave.down 0).divBy 15
+  expect ((wave.down 0).whole == -16 && offset.whole == -1)
+    "ripple shifts down before dividing toward zero"
   let input (n : Int) : Option (BoundedFixed .world 2 (-3) 5) := BoundedFixed.ofScaled? n
   expect ((input (-4)).isNone && (input 6).isNone) "reject invalid input"
   for i in [:9] do
@@ -468,6 +485,17 @@ private def transitions : IO Unit := do
   expect ([a.width,b.width,c.width,d.width,e.width] == [1,2,7,8,9] &&
           (scene.frameAt 2).width == 7 && (scene.frameAt 4).width == 9)
     "streaming and seeking across a cut and empty scenes"
+  let roll : Scene 3 := Scene.series id (fun n => Scene.hold n (.black n 1)) [0,2,0,1,0]
+  let (first,next) := roll.step 0 roll.start
+  let (held,next) := roll.step 1 next
+  let (last,_) := roll.step 2 next
+  expect ([first.width,held.width,last.width] == [2,2,1] && (roll.frameAt 2).width == 1)
+    "stills with different durations and empty cuts"
+  let image : Vector UInt8 2 := #v[23,42]
+  let read (mode : Display.Aperture) (addr : Nat) := mode.read image addr (by cases mode <;> decide)
+  expect (read .linear 2 == 0 && read .linear 65536 == 23 &&
+          read .planar 65536 == 0 && read .planar 262145 == 42)
+    "unused video memory is black until the scan address wraps"
   let bank : Display.Bank 2 := .clear
   let built := (bank.begin 1).rasterize fun p => p.set 0 42
   let next := bank.commit built
@@ -691,9 +719,11 @@ private def dotScanout : IO Unit := do
   let origin : Tunnel.Point := (.ofWhole 0,.ofWhole 0)
   let outside := Tunnel.project (.ofWhole 390,.ofWhole 30) origin
   let above := Tunnel.project (.ofWhole 3,.ofWhole 65535) origin
-  expect (match outside, above with
-    | .clipped x, .plot y => x == 390 && y == 64003
-    | _, _ => false) "horizontal and vertical clipping keep distinct erase addresses"
+  let corner := Tunnel.project (.ofWhole 319,.ofWhole 199) origin
+  expect (match outside, above, corner with
+    | .outsideColumn .., .outsideRow .., .plot dst =>
+      outside.erase == 390 && above.erase == 64003 && dst == 63999
+    | _, _, _ => false) "horizontal and vertical clipping keep distinct erase addresses"
   let tunnel := visuals.tunnel
   let hit := tunnel.frameAt 562
   expect (hit.pixels.toArray.countP (· != 0) == 3577 &&
@@ -824,7 +854,7 @@ private def prologue : IO Unit := do
   let last := s.approach.frameAt 1554
   let before := s.impact.frameAt 194
   expect (last.rgb == pad.rgb && before.rgb == last.rgb) "PAM inherits the landing pad"
-  let impact := Pam.scene Embedded.explosion pad
+  let impact := Pam.scene Embedded.explosion Embedded.pad Embedded.lights
   expect ((impact.frameAt 195).palette[0] == .gray 62 &&
           (impact.frameAt 204).palette[0] == .gray 31 &&
           (impact.frameAt 205).palette[0] == .gray 15 &&
@@ -834,8 +864,9 @@ private def prologue : IO Unit := do
   for tick in ([200,205,208,317,358] : List (Fin 379)) do
     let pages := impact.stateAt tick.castSucc
     let (image, next) := impact.step tick pages
-    expect (next.data.2 == pages.data.1 && next.data.1 != pages.data.2 &&
-            image.pixels.toArray == next.data.1.toArray) "alternating explosion pages"
+    expect (next.data.front != pages.data.front && next.data.hidden == pages.data.visible &&
+            next.data.visible != pages.data.hidden && image.pixels.toArray == next.data.visible.toArray)
+      "alternating explosion pages"
   expect ((s.impact.frameAt 378).palette.toArray.all fun c =>
     c.r.val ≥ 62 && c.g.val ≥ 62 && c.b.val ≥ 62) "explosion flash"
   let logo := demo.timeline.video.frameAt 7647
@@ -905,12 +936,43 @@ private def splice (s : Show n) (c : Chapter n) (cut : Nat) : IO Unit := do
   expect (joined.pcm.data == continuous.pcm.data) s!"audio splice in {c.name}"
   expect (joined.last.map Frame.rgb == continuous.last.map Frame.rgb) s!"video splice in {c.name}"
 
+-- The last and first ticks of adjacent chapters cover both sides of each cut.
+private def checkpoints (timeline : Timeline n) : List (Fin n) :=
+  timeline.chapters.flatMap fun c =>
+    if h : 0 < c.ticks then
+      [c.global ⟨0,h⟩, c.global ⟨c.ticks/2,by omega⟩, c.global ⟨c.ticks-1,by omega⟩].eraseDups
+    else []
+
+private structure Review (n tick : Nat) where
+  report : Headless.Report true 0 tick
+  pending : List (Fin n)
+
+-- Check the native raster and every palette entry during the same continuous
+-- run used for the audio comparisons. No archive or stored video is needed.
+private def checkSeeks (video : Scene n) : Interpreter IO (Review n) where
+  present {tick} state frame block := do
+    let ⟨report,pending⟩ := state
+    let remaining ← match pending with
+      | t :: rest => do
+        if t.val != tick then pure pending
+        else
+          let sought := video.frameAt t
+          expect (frame.width == sought.width && frame.height == sought.height &&
+                  frame.pixels.toArray == sought.pixels.toArray && frame.palette == sought.palette)
+            s!"video seek at tick {tick}"
+          pure rest
+      | [] => pure []
+    return ⟨(Headless.collect true).present report frame block, remaining⟩
+
 private def playback (s : Show n) (names : List String) (peak : Nat) : IO Unit := do
   let timeline := s.timeline
   let all := timeline.all
   expect (timeline.chapters.map Chapter.name == names) "chapter order"
   expect (timeline.find? "missing").isNone "unknown chapter"
-  let report := Headless.run true (s.play all)
+  let checks := checkpoints timeline
+  let (_,review) ← (s.play all).run (checkSeeks timeline.video) ⟨Headless.start true 0,checks⟩
+  expect review.pending.isEmpty "all video seek checkpoints visited"
+  let report := review.report
   expect (report.frames.val == n && report.samples == timeline.samples) "sample accounting"
   expect (report.peak == peak) s!"peak level {report.peak}"
   let full := report.pcm
@@ -939,7 +1001,7 @@ private def playback (s : Show n) (names : List String) (peak : Nat) : IO Unit :
     if c.name == "minvball" then splice s c 523
     cursor := c.stop
   expect (cursor == n) "coverage"
-  IO.println s!"Played {report.frames} frames, {report.samples} stereo samples, peak {report.peak}."
+  IO.println s!"Played {report.frames} frames, {report.samples} stereo samples, peak {report.peak}. Checked {checks.length} video seeks."
 
 private def reprise : IO Unit := do
   let song := Soundtrack.reprise

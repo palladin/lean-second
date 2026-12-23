@@ -84,11 +84,16 @@ private def squeeze (mem : Memory) (height : Fin 33) : Memory := Id.run do
     out := transfer (transfer out 0 (202*640)) 0 (198*640)
   return out
 
-private def display (mem : Memory) (height start stride : Nat) (palette : Palette) : Frame :=
-  -- The four planes wrap at 64 KiB each, past the end of the picture.
+private inductive Scan where
+  | shifted | doubleStride | halfHeight
+
+private def display (mem : Memory) (mode : Scan) (palette : Palette) : Frame :=
+  let (height,start,stride) := match mode with
+    | .shifted => (400,100,1)
+    | .doubleStride => (400,0,2)
+    | .halfHeight => (200,0,2)
   let page : Pixels 320 height := Vector.ofFn fun i =>
-    let address := (640*(start+i.val/320*stride)+i.val%320) % (4*65536)
-    if h : address < 640*400 then mem[address] else 0
+    Display.Aperture.read .planar mem (640*(start+i.val/320*stride)+i.val%320)
   ⟨320,height,page,palette⟩
 
 /-- One DAC cycle of floor(32 + 31 cos(π a / 20)). The original's
@@ -97,31 +102,40 @@ private def pulse : Vector (Fin 64) 40 := #v[
   63,62,61,59,57,53,50,46,41,36,32,27,22,17,13,10,6,4,2,1,
   1,1,2,4,6,10,13,17,22,27,31,36,41,46,50,53,57,59,61,62]
 
-private def point (colors : Palette) (age : Nat) : Frame :=
-  let light := pulse[min age 59 % 40]
+private def point (colors : Palette) (age : Fin 60) : Frame :=
+  let light := pulse[age.val % 40]
   let page : Pixels 320 200 := .replicate _ 0
   ⟨320,200,page.set 32160 1,colors.set 1 (.gray light)⟩
 
-def scene (pic : Logo.Picture) : Scene 440 :=
-  let pal := colors pic
-  let fade (amount : Nat) := (pal.map (Color.blend .white (amount*2))).set 0 .black
-  let last := fade 60
+private def fade (pal : Palette) (amount : Fin 64) :=
+  (pal.map (Color.blend .white (amount.val*2))).set 0 .black
+
+private def collapse (pic : Logo.Picture) (pal : Palette) : Scene 60 :=
   Scene.stateful (prepare pic) fun t mem => Id.run do
-    if t.val ≥ 438 then return (⟨320,200,.replicate _ 0,Display.mode13⟩,mem)
-    if t.val ≥ 60 then return (point last (t.val-61),mem)
+    if t.val == 0 then return (display mem .shifted ((fade pal 3).set 0 .white),mem)
+    if t.val < 3 then return (display mem .doubleStride (fade pal 20),mem)
     let heights : Vector (Fin 33) 11 := #v[32,26,21,17,14,11,9,7,5,4,3]
-    let h := heights.get ⟨min 10 (t.val-3), by omega⟩
     let mut ram := mem
-    if t.val ≥ 14 then
+    if h : t.val < 14 then
+      let n := heights[t.val-3]
+      ram := squeeze ram n
+      let mode := if t.val == 3 then Scan.doubleStride else .halfHeight
+      return (display ram mode (fade pal ⟨63-n.val,by omega⟩),ram)
+    else
       let x := 20 + 3*(t.val-14)
       for hi : i in [:4] do
         have : i < 4 := hi.upper
         ram := ram.set (128000+x+i) 0 (by omega)
         ram := ram.set (128320-x-i) 0 (by omega)
-    else if t.val ≥ 3 then ram := squeeze ram h
-    let frame := if t.val == 0 then display ram 400 100 1 ((fade 3).set 0 .white)
-      else display ram (if t.val ≤ 3 then 400 else 200) 0 2
-        (fade (if t.val < 3 then 20 else 63-h.val))
-    return (frame,ram)
+      return (display ram .halfHeight (fade pal 60),ram)
+
+def scene (pic : Logo.Picture) : Scene 440 :=
+  let pal := colors pic
+  let dot := point (fade pal 60)
+  collapse pic pal
+    |>.seq (.hold 1 (dot 0))
+    |>.seq (.draw dot)
+    |>.seq (.hold 317 (dot 59))
+    |>.seq (.hold 2 ⟨320,200,.replicate _ 0,Display.mode13⟩)
 
 end Second.PanicEnd

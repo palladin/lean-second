@@ -44,7 +44,7 @@ private def flash (t : Fin 2000) (c : Color) : Color :=
   let fade := min 63 ((frame - 1872) / 2)
   c.map fun v =>
     let value := (v.val * (63 - fade) + fade * 63) / 63 + (15 - frame) * 5
-    Fin.ofNat 64 (min 63 value)
+    Color.dac value
 
 /-- Crop the same page used for refraction to the square, wrapping texture. -/
 private def texture (page : Pixels 320 200) : Texture :=

@@ -35,17 +35,18 @@ private def record (capture : Bool) (prior : Recording capture n) (block : Block
 
 /-- The capture length tracks the same progress as the video, including
     for excerpts whose first sample is in the middle of a tracker row. -/
-private def collect (capture : Bool) : Interpreter Id (Report capture first) where
+def collect (capture : Bool) : Interpreter Id (Report capture first) where
   present report frame audio := do
     let mut peak := report.peak
     for s in audio.toArray do
       peak := max peak (max s.left.toInt.natAbs s.right.toInt.natAbs)
     return ⟨report.toProgress.advance audio, some frame, record capture report.audio audio, peak⟩
 
+def start (capture : Bool) (first : Nat) : Report capture first first :=
+  ⟨Progress.start first, none, empty capture, 0⟩
+
 def run (capture : Bool) (program : Program Unit first stop) : Report capture first stop :=
-  let initial : Report capture first first :=
-    ⟨Progress.start first, none, empty capture, 0⟩
-  (program.run (collect capture) initial).2
+  (program.run (collect capture) (start capture first)).2
 
 def ppm (f : Frame) : ByteArray :=
   s!"P6\n{f.width} {f.height}\n255\n".toUTF8 ++ f.rgb

@@ -10,7 +10,7 @@ def visuals : Visuals where
   landscape := Alku.scene Embedded.opening
   approach := Landing.scene Embedded.hangar Embedded.pad Embedded.lights
     Embedded.landingCosts (Alku.horizon Embedded.opening)
-  impact := Pam.scene Embedded.explosion ⟨320,200,Embedded.pad,Embedded.lights⟩
+  impact := Pam.scene Embedded.explosion Embedded.pad Embedded.lights
   title := Embedded.title
   glenz := Glenz.scene Embedded.title Embedded.platform Embedded.glassScan
   tunnel := Tunnel.scene Embedded.tunnel Embedded.tunnelScan

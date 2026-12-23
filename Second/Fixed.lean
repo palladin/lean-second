@@ -233,6 +233,12 @@ private theorem endpoints {lo x hi : Int} (l : lo ≤ x) (h : x ≤ hi) (k : Int
   have pos : (0 : Int) < 2^f := Int.pow_pos (by decide)
   ⟨x.raw.tdiv (2^f), Int.tdiv_le_tdiv pos x.lower, Int.tdiv_le_tdiv pos x.upper⟩
 
+/-- Divide by a positive integer scale, keeping the unit and binary point.
+    The register division rounds negative quotients toward zero. -/
+@[inline] def divBy (x : BoundedFixed u f lo hi) (d : Int) (pos : 0 < d := by decide) :
+    BoundedFixed u f (lo.tdiv d) (hi.tdiv d) :=
+  ⟨x.raw.tdiv d, Int.tdiv_le_tdiv pos x.lower, Int.tdiv_le_tdiv pos x.upper⟩
+
 /-- Divide like units. The magnitude cannot exceed the aligned numerator. -/
 @[inline] def ratio (x : BoundedFixed u f lo hi) (y : BoundedFixed u g c d) (target : Nat)
     (h : f ≤ target + g := by omega) (_nonzero : 0 < c ∨ d < 0 := by decide) :

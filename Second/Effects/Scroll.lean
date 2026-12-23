@@ -26,11 +26,10 @@ open Scanout
 
 /-- Each refresh updates just one of the three disjoint projection maps.
     Zero ink restores the background at that address. -/
-def paint (art : Art l) (t : Fin l.ticks) (writer : Writer l.stores σ) :
+def paint (art : Art l) (t : Fin l.draws) (writer : Writer l.stores σ) :
     StateM σ Unit := do
-  let elapsed := t.val - l.start
-  let phase : Fin 3 := ⟨elapsed%3,by omega⟩
-  let shift := elapsed/3
+  let phase : Fin 3 := ⟨t.val%3,by omega⟩
+  let shift := t.val/3
   have limit : shift ≤ l.travel := by unfold Layout.travel; omega
   let taps := art.passes[phase]
   for h : k in [:taps.size] do
@@ -38,6 +37,7 @@ def paint (art : Art l) (t : Fin l.ticks) (writer : Writer l.stores σ) :
     let tap := taps[k]
     let ink := art.strip.atXY ⟨tap.column.val+shift,by omega⟩ tap.row
     let base := art.back.get tap.screen
+    -- Forest adds the high-bank text index modulo 256. Water replaces it.
     let pixel := if l.water then (if ink == 0 then base else ink) else base + ink
     let slot : Fin l.stores := ⟨k,Nat.lt_of_lt_of_le hk (art.fits phase)⟩
     modify (writer.put slot tap.screen pixel)
@@ -46,8 +46,8 @@ private def project (l : Layout) (art : Art l)
     (timing : Vector (Bands l.stores 2) l.draws) : Scene l.ticks :=
   Scene.stateful art.back fun t page =>
     let pages : Pages := if h : l.start ≤ t.val ∧ t.val-l.start < l.draws then
-        let writer := bandScan timing[t.val-l.start]
-        ((paint art t writer).run ⟨page,page⟩).2
+        let draw : Fin l.draws := ⟨t.val-l.start,h.2⟩
+        ((paint art draw (bandScan timing[draw])).run ⟨page,page⟩).2
       else ⟨page,page⟩
     let image := if !l.water && t.val == 2011 then
         -- The new mode clears video memory after the first band.

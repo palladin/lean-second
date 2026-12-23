@@ -56,15 +56,20 @@ def Edge.advance (e : Edge)
 
 namespace Pixels
 
-@[inline] def atXY (p : Pixels w h) (x : Fin w) (y : Fin h) : UInt8 :=
-  p.get ⟨y.val * w + x.val, by
+@[inline] def index (x : Fin w) (y : Fin h) : Fin (w*h) :=
+  ⟨y.val * w + x.val, by
     have := Nat.mul_le_mul_right w y.isLt
     rw [Nat.succ_mul, Nat.mul_comm h w] at this
     omega⟩
 
+@[inline] def atXY (p : Pixels w h) (x : Fin w) (y : Fin h) : UInt8 :=
+  p.get (index x y)
+
 /-- A signed coordinate outside the viewport is clipped before indexing. -/
 @[inline] def plot (p : Pixels w h) (x y : Int) (c : UInt8) : Pixels w h :=
-  if 0 ≤ x && x < w && 0 ≤ y && y < h then p.setIfInBounds (y.toNat * w + x.toNat) c
+  if fits : 0 ≤ x ∧ x < w ∧ 0 ≤ y ∧ y < h then
+    let i := index (⟨x.toNat,by omega⟩ : Fin w) (⟨y.toNat,by omega⟩ : Fin h)
+    p.set i.val c i.isLt
   else p
 
 end Pixels

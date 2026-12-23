@@ -44,8 +44,10 @@ namespace Scroll
 /-- The window slides one column each time all three projection maps
     have been displayed. Water starts one column into each scanline. -/
 structure Layout where
-  ticks : Nat
+  private mk ::
   start : Nat
+  draws : Nat
+  tail : Nat
   height : Nat
   width : Nat
   window : Nat
@@ -53,12 +55,12 @@ structure Layout where
   last : Nat
   water : Bool
 
-def hills : Layout := ⟨2024,136,31,640,237,104,640,false⟩
-def lake : Layout := ⟨2074,675,34,400,158,159,390,true⟩
+def hills : Layout := ⟨136,1866,22,31,640,237,104,640,false⟩
+def lake : Layout := ⟨675,1399,0,34,400,158,159,390,true⟩
 
-def Layout.travel (l : Layout) := (l.ticks - 1 - l.start) / 3
+def Layout.ticks (l : Layout) := l.start + l.draws + l.tail
+def Layout.travel (l : Layout) := (l.draws - 1) / 3
 def Layout.stores (l : Layout) := if l.water then 8537 else 5210
-def Layout.draws (l : Layout) := if l.water then 1399 else 1866
 
 structure Tap (l : Layout) where
   row : Fin l.height

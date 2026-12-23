@@ -23,17 +23,13 @@ def entry (tick : Fin 3) : Frame := Id.run do
             page := page.set (67264+i) Embedded.entryText[i] (by omega)
   return ⟨320,400,page,cards[0].colors⟩
 
-private def distance (age : Nat) : Nat :=
-  if age < 102 then (List.range age).foldl (fun x _ => x*12/13) 25600
-  else 15*(age-302)*(age-303)/2
-
-/-- Slide the illustration in from the right and lift its caption. After
-    the hold the caption drops and the illustration exits to the left. -/
-private def slide (card : Card) (age : Nat) : Frame := Id.run do
-  let d := distance age
-  let x := if age < 102 then 80+d/80 else 80-d/80
-  let skip := if age < 102 then 0 else d/80-80
-  let top := min 200 (100+(d/128+1)/2)
+/-- Signed displacement from the resting position. The visible crop
+    and the caption's vertical offset both follow the same motion. -/
+private def slide (card : Card) (distance : Int) : Frame := Id.run do
+  let left := 80 + distance.tdiv 80
+  let x := left.toNat
+  let skip := (-left).toNat
+  let top := min 200 (100+(distance.natAbs/128+1)/2)
   let mut out : Pixels 320 200 := .replicate _ 0
   for hy : y in [:100] do
     have : y < 100 := hy.upper
@@ -46,24 +42,24 @@ private def slide (card : Card) (age : Nat) : Frame := Id.run do
     out := out.set (320*top+i) card.caption[i] (by omega)
   return ⟨320,200,out,card.colors⟩
 
-private def still := cards.map (slide · 102)
-
 /-- Preparing the picture and setting its caption takes a different number
     of retraces per card. These blank intervals follow the retail run. -/
 private def setup : Vector Nat 21 :=
   #v[7,10,10,6,9,8,8,8,8,10,10,10,8,8,8,11,8,9,8,8,9]
 
-private def cardTicks := 361
+private def duration (i : Fin 21) := setup[i] + (102 + 200 + 59)
 
-def credits : Scene (setup.toList.sum + 21*cardTicks + 4) := Scene.draw fun t => Id.run do
-  let mut age := t.val
-  for i in List.finRange 21 do
-    if age < setup[i] then return .black 320 200
-    age := age - setup[i]
-    if age < cardTicks then
-      return if 102 ≤ age && age < 302 then still[i] else slide cards[i] age
-    age := age - cardTicks
-  return .black 320 200
+private def cardScene (i : Fin 21) : Scene (duration i) :=
+  let draw := slide cards[i]
+  let enter : Scene 102 := Scene.draw fun t =>
+    draw (Nat.repeat (fun d => d*12/13) t.val 25600)
+  let leave : Scene 59 := Scene.draw fun t =>
+    draw (-((15*t.val*(t.val-1)/2 : Nat) : Int))
+  let motion := (enter.seq (.hold 200 (draw 0))).seq leave
+  (Scene.hold setup[i] (.black 320 200)).seq motion
+
+def credits : Scene 7766 :=
+  (Scene.series duration cardScene (List.finRange 21)).seq (.hold 4 (.black 320 200))
 
 private def lines := Embedded.lines
 private def gray : Palette := Vector.ofFn fun i =>
@@ -74,23 +70,26 @@ private def cursor : Frame :=
     if 13 ≤ i.val/640 && i.val/640 < 15 && i.val%640 < 8 then 7 else 0
   ⟨640,400,p,.set (.replicate _ .black) 7 (.gray 42)⟩
 
-/-- The first font row is written at address zero before the viewport
-    latches. It then enters at the bottom and scrolls every two ticks.
-    Returning to text mode briefly exposes the blinking underline. -/
-def roll : Scene 23050 := Scene.draw fun t =>
-  if t.val < 2 then .black 320 200
-  else if t.val == 2 then
-    let p : Pixels 640 400 := Vector.ofFn fun i =>
-      if i.val < 640 then lines[399*640+i.val] else 0
-    ⟨640,400,p,gray⟩
-  else if h : 3 ≤ t.val ∧ t.val < 22967 then
-    let offset := 640*((t.val-3)/2)
-    let window := lines.toArray.extract offset (offset+640*400)
-    have size : window.size = 640*400 := by
-      simp only [window, Array.size_extract, Vector.size_toArray]
-      omega
-    ⟨640,400,⟨window,size⟩,gray⟩
-  else if 23037 ≤ t.val && t.val < 23045 then cursor
-  else .black 640 400
+private def viewport (row : Fin (11881-400+1)) : Frame :=
+  let offset := 640*row.val
+  let window := lines.toArray.extract offset (offset+640*400)
+  have size : window.size = 640*400 := by
+    simp only [window, Array.size_extract, Vector.size_toArray]
+    omega
+  ⟨640,400,⟨window,size⟩,gray⟩
+
+/-- The first row is written at address zero before entering at the
+    bottom. Each row then lasts two ticks. The text cursor blinks once. -/
+def roll : Scene 23050 :=
+  let first : Pixels 640 400 := Vector.ofFn fun i =>
+    if i.val < 640 then lines[399*640+i.val] else 0
+  let moving : Scene ((11881-400+1)*2) := Scene.draw fun t => viewport ⟨t.val/2, by omega⟩
+  let blank := Frame.black 640 400
+  Scene.hold 2 (.black 320 200)
+    |>.seq (.hold 1 ⟨640,400,first,gray⟩)
+    |>.seq moving
+    |>.seq (.hold 70 blank)
+    |>.seq (.hold 8 cursor)
+    |>.seq (.hold 5 blank)
 
 end Second.Credits

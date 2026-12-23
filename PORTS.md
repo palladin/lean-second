@@ -82,7 +82,21 @@ The [mixer](Second/Audio/Mixer.lean) models the stereo Sound Blaster path for th
 
 The [score](Second/Soundtrack.lean) places the first picture 2,212 source pairs past the DMA origin. The tracker changes modules after 5,248 and 19,299 ticks of the respective outgoing modules. Each change preserves the unfinished 64-byte buffer cell. Each [cue](Second/Audio/Score.lean) checks that the song covers its interval. The score and video must end at the same tick.
 
-[Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports. The [tests](Tests.lean) compare each chapter's audio with the corresponding slice of a continuous render and check frame and sample agreement across selected cuts.
+[Playback](Second/Playback.lean) builds a pure [program](Second/Program.lean) indexed by its start and stop ticks. Each step pairs a frame with its audio block. [SDL](Second/SDL.lean) handles devices, input and pacing. The [headless interpreter](Second/Headless.lean) runs the same program for tests and exports.
+
+Run `lake test` without the recording. The [tests](Tests.lean) compare each chapter’s audio with its slice of a continuous render. At the first, middle and last tick of every chapter they compare a fresh seek with the running video, including native dimensions, pixel indices and all 256 palette entries. This covers both sides of each cut across the full show, the five-scene cut and the hidden starfield.
+
+### Scene boundaries and arithmetic
+
+The [credit cards](Second/Effects/Credits.lean) use `Scene.series` to add up the durations of 21 scenes. Each owns a setup pause, 102 ticks of entry, a 200-tick still and 59 ticks of exit. With the four trailing blank ticks the type must reduce to `Scene 7766`. The [text projector](Second/Effects/Scroll.lean) takes a tick in `Fin layout.draws`. Its lead-in and final hold have no projection writes.
+
+| Operation | Rule in the player |
+| --- | --- |
+| Signed projection | The [ripple](Second/Effects/Techno.lean) rounds down on an arithmetic shift, then divides the scaled wave by 15 toward zero. [BoundedFixed](Second/Fixed.lean) carries the unit, fractional precision and interval through both steps. |
+| Intentional wrap | The [starfield](Second/Effects/Stars.lean) keeps the high product bits for coordinates and feeds the low 32 bits back into the generator. Depth wraps in a byte. The [terrain](Second/Effects/Terrain.lean) uses swapped Q16 words with fractional carry and 16-bit wave addresses. |
+| Saturation | [Particle](Second/Effects/Balls.lean) and [portrait](Second/Effects/Zoom.lean) flashes clamp each DAC channel at 63. Forest text adds color indices modulo 256. |
+| Scan address | The [display](Second/Display.lean) wraps at 64 KiB in linear mode and 256 KiB across four planes. Unused addresses inside the aperture return index zero. |
+| Clipping and absence | The [tunnel](Second/Effects/Tunnel.lean) retains different erase addresses for clipped rows and columns. A [cached logo row](Second/Effects/Ice.lean) is empty, visible or cleared. An [opening caption](Second/Effects/Alku.lean) and a tracker event can genuinely be absent. |
 
 ## Compiled assets
 

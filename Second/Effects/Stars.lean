@@ -6,29 +6,37 @@ namespace Second.Stars
 private abbrev Page := Pixels 320 100
 private def blank : Page := .replicate _ 0
 
+private abbrev Coordinate := BoundedFixed .world 0 (-512) 511
+private abbrev Scale := BoundedFixed .scalar 14 0 31457
+
 private structure Star where
-  x : Fixed .world 0
-  y : Fixed .world 0
+  x : Coordinate
+  y : Coordinate
   depth : UInt8
 
 structure State where
   private points : Vector Star 1024
-  private seed : UInt64
-  private waiting : Nat
+  private seed : UInt32
+  private waiting : Fin 1025
   private pages : Vector Page 64
 
-private def coordinate (seed : UInt64) : Fixed .world 0 × UInt64 :=
-  let product := seed * 0x343fd
+-- The full product supplies the coordinate. Only the low 32 bits of
+-- the multiply-add feed back into the random number generator.
+private def coordinate (seed : UInt32) : Coordinate × UInt32 :=
+  let product := seed.toUInt64 * 0x343fd
   let value := (product >>> 32).toNat%1024
-  (.ofWhole ((value:Int)-512),(product+0x269ec3).toUInt32.toUInt64)
+  (.ofScaled ((value:Int)-512),product.toUInt32 + 0x269ec3)
 
-private def spawn (z : UInt8) (seed : UInt64) : Star × UInt64 :=
+private def spawn (z : UInt8) (seed : UInt32) : Star × UInt32 :=
   let (x,s) := coordinate seed
   let (y,s) := coordinate s
   (⟨x,y,z⟩,s)
 
-private def projection (focal : Int) : Vector (Fixed .scalar 14) 256 :=
-  Vector.ofFn fun i => .literal (focal*32768/(150+4*i.val)) rfl
+private def projection (focal : Fin 145) : Vector Scale 256 :=
+  Vector.ofFn fun i =>
+    let k := focal.val*32768/(150+4*i.val)
+    have : k < 31458 := (Nat.div_lt_iff_lt_mul (by omega : 0 < 150+4*i.val)).2 (by omega)
+    .ofFin (⟨k,this⟩ : Fin 31458)
 
 private def horizontal := projection 144
 private def vertical := projection 108
@@ -40,7 +48,7 @@ private def illuminate (p : Page) (i : Fin 32000) (shade : UInt8) :=
     seventeen slots ahead. Overlapping stars combine their intensity bits. -/
 private def advance (s : State) (slot : Fin 64) (double : Bool) : State := Id.run do
   let count := if double then 1024 else 512
-  let waiting := s.waiting-(if double then 4 else 1)
+  let waiting : Fin 1025 := ⟨s.waiting.val-(if double then 4 else 1),by omega⟩
   let other := slot+17
   let (front,pages) := s.pages.swapAt slot.val blank
   let (echo,pages) := pages.swapAt other.val blank
@@ -52,6 +60,7 @@ private def advance (s : State) (slot : Fin 64) (double : Bool) : State := Id.ru
     have cap : count ≤ 1024 := by unfold count; split <;> decide
     have : i < 1024 := Nat.lt_of_lt_of_le h.upper cap
     let p := stars[i]
+    -- Depth wraps in a byte. A crossing respawns at 254 or 255.
     let z := p.depth-2
     if p.depth < 2 then
       let (next,rng) := spawn z seed
@@ -59,7 +68,7 @@ private def advance (s : State) (slot : Fin 64) (double : Bool) : State := Id.ru
       seed := rng
       continue
     stars := stars.set i {p with depth := z}
-    if count-i < waiting then continue
+    if count-i < waiting.val then continue
     let x := 160 + ((p.x.scale (horizontal.get z.toFin)).down 0).whole
     let y := 100 + ((p.y.scale (vertical.get z.toFin)).down 0).whole
     if fits : 0 ≤ x ∧ x < 320 ∧ 0 ≤ y ∧ y < 100 then
@@ -70,10 +79,11 @@ private def advance (s : State) (slot : Fin 64) (double : Bool) : State := Id.ru
   return ⟨stars,seed,waiting,(pages.set slot.val a).set other.val b⟩
 
 private def start : State := Id.run do
-  let mut seed := 0
+  let mut seed : UInt32 := 0
   let mut points := Vector.replicate 1024 (spawn 0 0).1
   for hi : i in [:1024] do
-    let (p,rng) := spawn (255-i%256).toUInt8 seed
+    let depth := UInt8.ofNatLT (255-i%256) (by unfold UInt8.size; omega)
+    let (p,rng) := spawn depth seed
     points := points.set i p hi.upper
     seed := rng
   let mut state : State := ⟨points,seed,512,.replicate _ blank⟩
