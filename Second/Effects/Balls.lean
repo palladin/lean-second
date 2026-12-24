@@ -184,26 +184,23 @@ private def lighting (tick : Fin 2580) : Palette :=
 private def store (slot : Fin 512) (part : Fin 8) : Fin stores :=
   ⟨8*slot.val + part.val,by unfold stores; omega⟩
 
-private def restore (w : Writer stores σ) (k : Fin stores) (base width : Nat) :
-    StateM σ Unit := do
-  for i in [:width] do
-    let pos := base+i
-    if h : pos < 320*200 then modify (w.put k ⟨pos,h⟩ floor[pos])
+@[inline] private def restore (k : Fin stores) (base width : Nat) : Paint stores Unit :=
+  Paint.each width fun i => do
+    let pos := base+i.val
+    if h : pos < 320*200 then Paint.put k ⟨pos,h⟩ floor[pos]
 
-private def eraseBody (w : Writer stores σ) (slot : Fin 512) (base : Address) :
-    StateM σ Unit := do
-  for h : row in [:3] do
-    have : row < 3 := h.upper
-    restore w (store slot ⟨2+row,by omega⟩) (base.val+320*row) 4
+private def eraseBody (slot : Fin 512) (base : Address) : Paint stores Unit :=
+  Paint.each 3 fun row =>
+    restore (store slot ⟨2+row.val,by omega⟩) (base.val+320*row.val) 4
 
-private def ball (w : Writer stores σ) (slot : Fin 512) (base : Address) (depth : Depth) :
-    StateM σ Unit := do
+private def ball (slot : Fin 512) (base : Address) (depth : Depth) :
+    Paint stores Unit := do
   let shade := (((depth.down 0).whole / 64 - 31)*3).tdiv 4 + 8
   let rim := UInt8.ofNatLT (2 + 4 * (15 - min 15 shade.toNat)) (by unfold UInt8.size; omega)
-  let pair (part : Fin 8) (offset : Nat) (a b : UInt8) : StateM σ Unit := do
+  let pair (part : Fin 8) (offset : Nat) (a b : UInt8) : Paint stores Unit := do
     let k := store slot part
-    w.write k (base.val+offset) a
-    w.write k (base.val+offset+1) b
+    Paint.write k (base.val+offset) a
+    Paint.write k (base.val+offset+1) b
   pair 5 1 rim rim
   pair 6 320 rim (rim+1)
   pair 6 322 (rim+1) rim
@@ -212,9 +209,9 @@ private def ball (w : Writer stores σ) (slot : Fin 512) (base : Address) (depth
 private def address (x y : Int) (hx : 0 ≤ x ∧ x < 320) (hy : 0 ≤ y ∧ y < 200) : Address :=
   ⟨320*y.toNat + x.toNat,by omega⟩
 
-private def stepParticle (w : Writer stores σ) (slot : Fin 512)
+private def stepParticle (slot : Fin 512)
     (c s : Trig.Rotation) (gravity : Gravity) (p : Particle n) :
-    StateM σ (Particle (n+1)) := do
+    Paint stores (Particle (n+1)) := do
   let (u, distance) := rotate p c s
   -- A depth of one already puts the shadow well below the screen.
   let depth : Depth := distance.clip 1 (9000+16384)
@@ -222,20 +219,20 @@ private def stepParticle (w : Writer stores σ) (slot : Fin 512)
   let ground := screen 100 (BoundedFixed.constant 524288) depth
   if h : (0 ≤ x ∧ x < 320) ∧ (0 ≤ ground ∧ ground < 200) then
     let shadow := address x ground h.1 h.2
-    restore w (store slot 0) p.shadow.val 2
-    w.write (store slot 1) shadow.val 87
-    w.write (store slot 1) (shadow.val+1) 87
+    restore (store slot 0) p.shadow.val 2
+    Paint.write (store slot 1) shadow.val 87
+    Paint.write (store slot 1) (shadow.val+1) 87
     let next := bounce p.toMotion gravity
     let y := screen 100 (next.y.up 10) depth
-    eraseBody w slot p.body
+    eraseBody slot p.body
     if hy : 0 ≤ y ∧ y < 200 then
       let body := address x y h.1 hy
-      ball w slot body depth
+      ball slot body depth
       return ⟨next,shadow,body⟩
     else return ⟨next,shadow,p.body⟩
   else
-    eraseBody w slot p.body
-    restore w (store slot 5) p.shadow.val 2
+    eraseBody slot p.body
+    restore (store slot 5) p.shadow.val 2
     let frozen : Motion (n+1) := { p.toMotion with vy := p.vy.widen _ _ (by omega) (by omega) }
     return ⟨frozen,clippedShadow p.body,p.body⟩
 
@@ -251,8 +248,8 @@ private def camera (age : Nat) : Angle :=
 
 /-- A launch overwrites motion in one slot. Erases and new draws then
     run in slot order, so a late erase may cut into an earlier sprite. -/
-def paint (writer : Writer stores σ) (t : Fin 2450) (cloud : Cloud t.val) :
-    StateM σ (Cloud (t.val+1)) :=
+def paint (t : Fin 2450) (cloud : Cloud t.val) :
+    Paint stores (Cloud (t.val+1)) :=
   let angle := camera t.val
   -- The DOS shift stores a signed word. The overwritten height thus
   -- produces a small positive coefficient, inside the usual Q14 range.
@@ -262,7 +259,7 @@ def paint (writer : Writer stores σ) (t : Fin 2450) (cloud : Cloud t.val) :
   let s := coefficient angle
   let gravity : Gravity := .ofScaled (3 - ((t.val+1)/32 - 59) : Nat)
   let launched := inject cloud
-  Vector.ofFnM fun slot => stepParticle writer slot c s gravity launched[slot]
+  Vector.ofFnM fun slot => stepParticle slot c s gravity launched[slot]
 
 structure State (steps : Nat) where
   cloud : Cloud steps := .replicate _ {}
@@ -275,8 +272,17 @@ abbrev Timing := Scanout.Timing stores 2442
 def simulation (timing : Timing) : Scene 2450 :=
   let deadlines := timing ++ Vector.replicate 8 (Sweep.complete (n := stores))
   Scene.indexed (fun t => State t.val) {} fun t state =>
-    let (next,pages) := deadlines[t].run state.page fun w => paint w t state.cloud
+    let (next,pages) := deadlines[t].run state.page (paint t state.cloud)
     (⟨320,200,pages.visible.pixels,lighting ⟨130+t.val,by omega⟩⟩, ⟨next,pages.memory⟩)
+
+/-- The cloud (including erase addresses) and the page survive every
+    refresh identically under any two scan schedules. -/
+theorem simulation_stateAt (a b : Timing) (t : Fin 2451) :
+    (simulation a).stateAt t = (simulation b).stateAt t := by
+  apply Scene.indexed_stateAt_congr
+  intro i state
+  exact congrArg (fun r : Cloud (i.val+1) × Memory => State.mk r.1 r.2)
+    (Sweep.retained_eq _ _ _ _)
 
 def scene (timing : Timing) : Scene 2580 :=
   -- The cube's tripled rows persist for two black refreshes.

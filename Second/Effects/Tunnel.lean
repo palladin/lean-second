@@ -42,21 +42,21 @@ def project (p shift : Point) : Destination :=
     else .outsideRow ⟨x.val,hx⟩
   else .outsideColumn x (by omega)
 
-private def stroke (writer : Writer stores σ) (slot : Fin 71) (shape : Circle)
-    (shift : Point) (ink : UInt8) (old : Trail) : StateM σ Trail :=
+private def stroke (slot : Fin 71) (shape : Circle)
+    (shift : Point) (ink : UInt8) (old : Trail) : Paint stores Trail :=
   Vector.ofFnM fun i => do
     let k := 2 * (64 * slot.val + i.val)
-    writer.write ⟨k,by unfold stores; omega⟩ old[i].val 0
+    Paint.write ⟨k,by unfold stores; omega⟩ old[i].val 0
     let dest := project shape[i] shift
     if let .plot dst := dest then
-      modify (writer.put ⟨k+1,by unfold stores; omega⟩ dst ink)
+      Paint.put ⟨k+1,by unfold stores; omega⟩ dst ink
     return dest.erase
 
 /-- The retail loop visits depths 74 through 4. The last two rings
     still erase their old positions even when every point is clipped.
     Trail slots follow traversal order as the last rings leave. -/
-def paint (writer : Writer stores σ) (g : Geometry) (t : Fin 1061) (history : History) :
-    StateM σ History :=
+def paint (g : Geometry) (t : Fin 1061) (history : History) :
+    Paint stores History :=
   let eye := if t.val < 95 then (.ofWhole 0, .ofWhole 0) else g.centers.get ⟨t.val-95,by omega⟩
   let youngest := max 26 (t.val - 957)
   Vector.ofFnM fun slot => do
@@ -71,11 +71,18 @@ def paint (writer : Writer stores σ) (g : Geometry) (t : Fin 1061) (history : H
         unfold UInt8.size
         dsimp [ramp]
         split <;> omega)
-      stroke writer slot shape (x - eye.1, y - eye.2) ink history[slot]
+      stroke slot shape (x - eye.1, y - eye.2) ink history[slot]
 
 def scene (geometry : Geometry) (timing : Timing stores 1061) : Scene 1061 :=
   Scene.stateful (initial, (⟨.fill 0⟩ : Memory)) fun t (history,page) =>
-    let (next,pages) := timing[t].run page fun w => paint w geometry t history
+    let (next,pages) := timing[t].run page (paint geometry t history)
     (⟨320,200,pages.visible.pixels,palette⟩, next, pages.memory)
+
+/-- Beam timing cannot change the trail used to erase earlier rings. -/
+theorem scene_stateAt (g : Geometry) (a b : Timing stores 1061) (t : Fin 1062) :
+    (scene g a).stateAt t = (scene g b).stateAt t := by
+  apply Scene.stateful_stateAt_congr
+  intro i state
+  exact Sweep.retained_eq _ _ _ _
 
 end Second.Tunnel

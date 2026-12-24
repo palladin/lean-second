@@ -109,11 +109,11 @@ private def fadeFrame (pixels : Page) (prior colors : Palette) : Frame := Id.run
     if pixels[i] != 0 then image := image.set i (pixels[i] ||| 16)
   return ⟨320,200,image,palette⟩
 
-private def solids (start : Display) (colors : Palette) (timing : Timing) : Scene 2162 :=
+def solids (start : Display) (advance : Tick → Display → Display) (timing : Timing) : Scene 2162 :=
   Scene.stateful start fun t state =>
     if h : t.val < drawTicks then
       let tick : Tick := ⟨t.val,h⟩
-      let next := update start.vram.pixels colors tick state
+      let next := advance tick state
       let visible := (scan state.vram next.vram timing[tick]).pixels
       let frame := if t.val < 2133-64 then ⟨320,200,visible,next.colors⟩
                    else fadeFrame visible state.colors next.colors
@@ -121,8 +121,17 @@ private def solids (start : Display) (colors : Palette) (timing : Timing) : Scen
     else if t.val < 2160 then (⟨320,200,state.vram.pixels,state.colors⟩,state)
     else (.black 320 200,state)
 
+/-- The scan is performed after updating the page and palette. -/
+theorem solids_stateAt (start : Display) (advance : Tick → Display → Display)
+    (a b : Timing) (t : Fin 2163) :
+    (solids start advance a).stateAt t = (solids start advance b).stateAt t := by
+  apply Scene.stateful_stateAt_congr
+  intro i state
+  split <;> rfl
+
 def scene (title : Logo.Picture) (board : Platform) (timing : Timing) : Scene 3074 :=
   let start := initial board
-  (entrance title board start.vram.pixels).seq (solids start board.colors timing)
+  let advance := update start.vram.pixels board.colors
+  (entrance title board start.vram.pixels).seq (solids start advance timing)
 
 end Second.Glenz

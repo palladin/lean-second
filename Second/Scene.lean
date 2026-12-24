@@ -111,6 +111,30 @@ def stateful (initial : σ) (step : Fin n → σ → Frame × σ) : Scene n :=
     let (frame,next) := step t state.data
     (frame,⟨next⟩)
 
+theorem indexed_zero {State : Fin (n+1) → Type} (initial : State 0)
+    (step : (t : Fin n) → State t.castSucc → Frame × State t.succ) :
+    (indexed State initial step).stateAt 0 = initial :=
+  (replay.eq_1 step 0 0 (Nat.zero_le _) initial).trans (by simp)
+
+/-- A change to the picture alone cannot affect any later state, including
+    the boundary after the last frame. -/
+theorem indexed_stateAt_congr {State : Fin (n+1) → Type} {initial : State 0}
+    {left right : (t : Fin n) → State t.castSucc → Frame × State t.succ}
+    (same : ∀ t s, (left t s).2 = (right t s).2) (t : Fin (n+1)) :
+    (indexed State initial left).stateAt t = (indexed State initial right).stateAt t := by
+  induction t using Fin.induction with
+  | zero => exact (indexed_zero initial left).trans (indexed_zero initial right).symm
+  | succ t ih =>
+    rw [← (indexed State initial left).step_state, ← (indexed State initial right).step_state]
+    exact (same t _).trans (congrArg (fun s => (right t s).2) ih)
+
+theorem stateful_stateAt_congr {initial : σ} {left right : Fin n → σ → Frame × σ}
+    (same : ∀ t s, (left t s).2 = (right t s).2) (t : Fin (n+1)) :
+    (stateful initial left).stateAt t = (stateful initial right).stateAt t := by
+  apply indexed_stateAt_congr
+  intro t s
+  exact congrArg (fun x => (⟨x⟩ : History σ t.succ)) (same t s.data)
+
 def map (s : Scene n) (f : Fin n → Frame → Frame) : Scene n :=
   { s with
     step := fun t state =>

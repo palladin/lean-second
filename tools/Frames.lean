@@ -33,7 +33,7 @@ private def particleStores (out : IO.FS.Stream) : IO Unit := do
     match h : remaining with
     | 0 => pure ()
     | n+1 =>
-      let (next,bytes) := (Balls.paint (record Balls.stores) ⟨i,by omega⟩ cloud).run .empty
+      let (next,bytes) := (Balls.paint ⟨i,by omega⟩ cloud).run (record Balls.stores) .empty
       send out bytes
       loop (i+1) next n (by omega)
   let start : Balls.State 0 := {}
@@ -44,7 +44,7 @@ private def tunnelStores (out : IO.FS.Stream) : IO Unit := do
   out.write ⟨Array.replicate 64000 0⟩
   let mut history := Tunnel.initial
   for h : i in [:1061] do
-    let (next,bytes) := (Tunnel.paint (record Tunnel.stores) Embedded.tunnel ⟨i,h.upper⟩ history).run .empty
+    let (next,bytes) := (Tunnel.paint Embedded.tunnel ⟨i,h.upper⟩ history).run (record Tunnel.stores) .empty
     send out bytes
     history := next
 
@@ -53,13 +53,13 @@ private def lensStores (out : IO.FS.Stream) : IO Unit := do
   let source := Lens.segment portrait
   out.write ⟨portrait.page.toArray⟩
   for i in List.finRange 715 do
-    send out ((Lens.paint portrait source i (record Lens.stores)).run .empty).2
+    send out ((Lens.paint Embedded.lens portrait source i).run (record Lens.stores) .empty).2
 
 private def scrollStores (out : IO.FS.Stream) (l : Scroll.Layout) (art : Scroll.Art l) : IO Unit := do
   let writer := record l.stores (by unfold Scroll.Layout.stores; split <;> decide)
   out.write ⟨art.back.toArray⟩
   for i in List.finRange l.draws do
-    send out ((Scroll.paint art i writer).run .empty).2
+    send out ((Scroll.paint art i).run writer .empty).2
 
 /-- A span merge is ordered by address and changes each byte at most
     once. Adjacent completed pages give the full sequence of changes. -/

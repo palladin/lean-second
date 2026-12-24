@@ -156,13 +156,18 @@ private def Passage.top (p : Passage) (pan : Display.Pan) : Fin 401 :=
   | .third i => split i.val
   | .exit i => drop i.val
 
-private def fields (tables : Tables) (timing : Timing 2588) : Scene 2588 :=
+def fields (tables : Tables) (timing : Timing 2588) : Scene 2588 :=
   let ramps := fades tables
   Scene.draw fun i =>
     let pan := Display.Pan.alternating i.val
     let p := passage i
     let palette := if i.val < 3 then .replicate _ .white else ramps[p.fade]
     ⟨320,400,field tables (timing.scan i) p.clock (p.top pan) pan,palette⟩
+
+/-- All four passes derive their phases from the tick. There is no
+    previous field carried between refreshes. -/
+theorem fields_stateAt (tables : Tables) (a b : Timing 2588) (t : Fin 2589) :
+    (fields tables a).stateAt t = (fields tables b).stateAt t := rfl
 
 def scene (tables : Tables) (timing : Timing 2588) : Scene 4718 :=
   let white : Scene 77 := .draw fun _ => ⟨320,200,.fill 0,.replicate _ .white⟩

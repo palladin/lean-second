@@ -26,21 +26,18 @@ open Scanout
 
 /-- Each refresh updates just one of the three disjoint projection maps.
     Zero ink restores the background at that address. -/
-def paint (art : Art l) (t : Fin l.draws) (writer : Writer l.stores σ) :
-    StateM σ Unit := do
+def paint (art : Art l) (t : Fin l.draws) : Paint l.stores Unit :=
   let phase : Fin 3 := ⟨t.val%3,by omega⟩
   let shift := t.val/3
   have limit : shift ≤ l.travel := by unfold Layout.travel; omega
   let taps := art.passes[phase]
-  for h : k in [:taps.size] do
-    have hk : k < taps.size := h.upper
+  Paint.each taps.size fun k =>
     let tap := taps[k]
     let ink := art.strip.atXY ⟨tap.column.val+shift,by omega⟩ tap.row
     let base := art.back.get tap.screen
     -- Forest adds the high-bank text index modulo 256. Water replaces it.
     let pixel := if l.water then (if ink == 0 then base else ink) else base + ink
-    let slot : Fin l.stores := ⟨k,Nat.lt_of_lt_of_le hk (art.fits phase)⟩
-    modify (writer.put slot tap.screen pixel)
+    Paint.put (k.castLE (art.fits phase)) tap.screen pixel
 
 /-- The water fade programs the DAC while the beam is moving. Keep
     the current palette at its original indices and use free entries
@@ -69,8 +66,8 @@ private def waterFade (pixels : Page) (prior colors : Palette) (clock : Sweep 25
     if k.val < limits[row i].val then pixels[i] else aliases[k].val.toUInt8
   return ⟨320,200,image,palette⟩
 
-private def project (l : Layout) (art : Art l)
-    (timing : Timing l.stores l.draws) : Scene l.ticks :=
+def project (l : Layout) (art : Art l)
+    (timing : Timing l.stores l.draws) (dac : l.water → Timing 256 65) : Scene l.ticks :=
   Scene.stateful (⟨art.back⟩ : Memory) fun t page =>
     let pages : Pages := if h : l.start ≤ t.val ∧ t.val-l.start < l.draws then
         let draw : Fin l.draws := ⟨t.val-l.start,h.2⟩
@@ -83,12 +80,24 @@ private def project (l : Layout) (art : Art l)
     let colors := shade l.water t.val art.colors
     let frame := if h : l.water ∧ 2006 ≤ t.val ∧ t.val < 2071 then
         let tick : Fin 65 := ⟨t.val-2006,by omega⟩
-        waterFade image (shade true (t.val-1) art.colors) colors Embedded.waterDac[tick]
+        waterFade image (shade true (t.val-1) art.colors) colors (dac h.1)[tick]
       else ⟨320,200,image,colors⟩
     (frame,pages.memory)
 
-def forest : Scene 2024 := project hills Embedded.forest Embedded.forestScan
+/-- Neither the projection stores nor the palette fade can feed the
+    displayed image back into the next projection. -/
+theorem project_stateAt (art : Art l) (a b : Timing l.stores l.draws) (c d : l.water → Timing 256 65)
+    (t : Fin (l.ticks+1)) :
+    (project l art a c).stateAt t = (project l art b d).stateAt t := by
+  apply Scene.stateful_stateAt_congr
+  intro i page
+  dsimp only
+  split
+  · apply Sweep.memory_eq
+  · rfl
 
-def water : Scene 2074 := project lake Embedded.water Embedded.waterScan
+def forest : Scene 2024 := project hills Embedded.forest Embedded.forestScan nofun
+
+def water : Scene 2074 := project lake Embedded.water Embedded.waterScan (fun _ => Embedded.waterDac)
 
 end Second.Scroll

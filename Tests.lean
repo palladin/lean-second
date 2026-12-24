@@ -95,7 +95,7 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #check_failure (fun (art : Pam.Art) (pad : Pixels 320 200) => Pam.scene art pad)
 #guard_msgs (drop info) in
 #check_failure (fun (art : Scroll.Art Scroll.hills) (t : Fin 2024) =>
-  Scroll.paint (σ := Unit) art t)
+  Scroll.paint art t)
 
 #guard_msgs (drop info) in
 #check_failure (fun (p : Pixels 320 200) => (p : Pixels 160 400))
@@ -936,6 +936,8 @@ private def glassRaster : IO Unit := do
     "the ruby palette switches between adjacent scanlines"
 
 #guard_msgs (drop info) in
+#check_failure (get : Scanout.Paint 2 Scanout.Pages)
+#guard_msgs (drop info) in
 #check_failure (fun (p : Scanout.Visible) => (p : Scanout.Memory))
 #guard_msgs (drop info) in
 #check_failure (⟨7,#[(2,3),(3,1)],by decide⟩ : Scanout.Sweep 20 5)
@@ -956,10 +958,19 @@ private def dotScanout : IO Unit := do
   expect (lines.toArray.extract 0 7 == #[1,3,6,9,12,16,16] && lines[199] == 16)
     "integer scanline interpolation rounds down and holds after the last sample"
   let clock : Scanout.Sweep 2 := ⟨1,#[(50,2)],by decide⟩
-  let (_,pages) := clock.run ⟨blank⟩ fun writer => do
-    writer.write 0 15999 12
-    writer.write 1 15999 13
-    writer.write 1 16000 14
+  let draw : Scanout.Paint 2 Unit := do
+    Scanout.Paint.write 0 15999 12
+    Scanout.Paint.write 1 15999 13
+    Scanout.Paint.write 1 16000 14
+    Scanout.Paint.write 1 64000 15
+  let before := (Scanout.Sweep.pending.run ⟨blank⟩ draw).2
+  let (_,pages) := clock.run ⟨blank⟩ draw
+  let after := (Scanout.Sweep.complete.run ⟨blank⟩ draw).2
+  expect (before.visible.pixels.toArray == blank.toArray &&
+          after.visible.pixels.toArray == pages.memory.pixels.toArray &&
+          before.memory.pixels.toArray == pages.memory.pixels.toArray &&
+          after.memory.pixels.toArray == pages.memory.pixels.toArray)
+    "early, partial and complete sweeps retain the same video memory"
   expect (pages.memory.pixels[15999] == 13 && pages.visible.pixels[15999] == 12 &&
           pages.visible.pixels[16000] == 14 && pages.memory.latched.visible.pixels[15999] == 13)
     "a late write misses the current row and persists into the next refresh"
