@@ -1243,14 +1243,32 @@ private def checkSeeks (video : Scene n) : Interpreter IO (fun _ => List (Fin n)
           pure rest
       | [] => pure []
 
-private def playback (s : Show edit) (names : List String) (peak : Nat) : IO Unit := do
+private structure OutputHash where
+  video : UInt64
+  audio : UInt64
+
+-- Fold the bytes sent to SDL in presentation order. Include the dimensions
+-- of every RGB24 raster and preserve the tick boundaries of the S16LE blocks.
+private def fingerprint : Interpreter Id (fun _ => OutputHash) where
+  present prior picture block :=
+    let frame := picture.image
+    let video := mixHash (hash (frame.width, frame.height)) (hash frame.rgb.data)
+    ⟨mixHash prior.video video, mixHash prior.audio (hash block.pcm.data)⟩
+
+private def playback (s : Show edit) (names : List String) (peak : Nat) (expected : OutputHash) :
+    IO Unit := do
   let timeline := s.timeline
   let all := timeline.all
   expect (timeline.chapters.map Chapter.name == names) "chapter order"
   expect (timeline.find? "missing").isNone "unknown chapter"
   let checks := checkpoints timeline
-  let review := (checkSeeks timeline.video).product (Headless.collect (first := 0) true).lift
-  let (_,pending,report) ← (s.play all).run review (checks, Headless.start true 0)
+  let review := fingerprint.lift.product <|
+    (checkSeeks timeline.video).product (Headless.collect (first := 0) true).lift
+  let (_,actual,pending,report) ← (s.play all).run review (⟨0,0⟩, checks, Headless.start true 0)
+  expect (actual.video == expected.video)
+    s!"Expected RGB24 hash {expected.video} over {n} frames, got {actual.video}"
+  expect (actual.audio == expected.audio)
+    s!"Expected PCM hash {expected.audio} over {n} frames, got {actual.audio}"
   expect pending.isEmpty "all video seek checkpoints visited"
   expect (report.frames.val == n && report.samples == timeline.samples) "sample accounting"
   expect (report.peak == peak) s!"peak level {report.peak}"
@@ -1370,8 +1388,10 @@ def main : IO Unit := do
   splice demo (.excerpt 7643 500) 5
   splice demo (.excerpt 7643 500) 9
   playback shortDemo ["beglogo", "tunneli", "lnszoom", "minvball", "endlogo"] 24549
-  playback hidden ["ddstars"] 32768
+    ⟨10433434344064083706, 12964068365507264699⟩
+  playback hidden ["ddstars"] 32768 ⟨16614936977034546141, 2491770789015362757⟩
   playback demo ["alku", "u2a", "pam", "beglogo", "glenz", "tunneli", "techno",
     "panicend", "mntscrl", "lnszoom", "plzpart", "minvball", "rayscrl", "sinfld",
     "jplogo", "u2e", "endlogo", "cred", "endscrl"] 32768
+    ⟨17700963069473908486, 17138919925257709760⟩
   IO.println "All tests passed."

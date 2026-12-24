@@ -6,9 +6,13 @@ A Lean 4 port of [Future Crew’s 1993 demo](https://github.com/mtuomi/SecondRea
   <img src="docs/lnszoom.png" width="640" alt="A blue lens magnifies one glowing eye of the demon in Second Reality.">
 </p>
 
-## Run on Linux x86-64
+## Download
 
-The Linux archive includes the artwork and music. On Debian 12 or Ubuntu 24.04, install the SDL2 runtime and run the player from the directory containing the archive.
+Both packages in [v0.1.0](https://github.com/palladin/lean-second/releases/tag/v0.1.0) include the artwork and music. You can download them without a GitHub account.
+
+**[macOS 15+ on Apple silicon](https://github.com/palladin/lean-second/releases/download/v0.1.0/second-reality-macos-arm64.zip)** · Unzip the app and open **Second Reality**. SDL2 is bundled. The app is signed ad hoc and has no Apple notarization.
+
+**[Linux x86-64](https://github.com/palladin/lean-second/releases/download/v0.1.0/second-reality-0.1.0-linux-x86_64.tar.gz)** · Install the SDL2 runtime and run the player from the directory containing the archive. On Ubuntu 24.04, use
 
 ```sh
 sudo apt install libsdl2-2.0-0
@@ -61,7 +65,7 @@ lake exe second --part lnszoom --ticks 128 --snapshot portrait.ppm --wav portrai
 
 ## Package and test
 
-The [CI workflow](.github/workflows/ci.yml) builds and tests Linux x86-64 and macOS arm64 on pull requests and pushes to `main`. You can also start it manually. Download the Linux tarball or macOS app ZIP from a successful run in [GitHub Actions](https://github.com/palladin/lean-second/actions/workflows/ci.yml).
+The [CI workflow](.github/workflows/ci.yml) builds and tests Linux x86-64 and macOS arm64 on pull requests and pushes to `main`. You can also start it manually.
 
 With Python 3 installed, `lake run app` checks the standalone player outside the source tree. On Linux x86-64 it creates a tarball in `.lake/build/`. On macOS it uses static SDL2 to build a signed app. Launch it with `open ".lake/build/Second Reality.app"`.
 
@@ -71,7 +75,9 @@ To build the Linux archive from another host, use Docker with Linux amd64 suppor
 docker build --platform linux/amd64 --output type=local,dest=build/linux-x86_64 .
 ```
 
-Run `lake test` for headless checks of all three playback modes and `python3 tools/check_sdl.py` to compare SDL audio with WAV exports. To run both in Linux without exporting a build image, use
+`lake test` checks the full, short and hidden shows against separate video and audio hashes. Each tick contributes the frame dimensions, RGB24 pixels and stereo PCM bytes. The hashes use the pinned Lean toolchain’s `ByteArray.hash` and `mixHash`.
+
+Run `python3 tools/check_sdl.py` to compare SDL audio with WAV exports. To run both checks on Linux without exporting a build image, use
 
 ```sh
 docker build --platform linux/amd64 --target test --output type=cacheonly .
