@@ -265,12 +265,18 @@ example : ¬ Tracker.Event.Valid { channel := 0, instrument := 45 } introduction
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Flight.prepare .landing Embedded.hangar.models
   (edit Source.objects 786 4) Source.scenes Source.flight
+
+-- Corrupt the final byte of each 0xffff terminator. Check the edits
+-- outside #check_failure so an invalid index cannot satisfy the test.
+private def badLandingPath := edit Source.flight (Fin.last _) 0
+private def badCityPath := edit Media.motion (Fin.last _) 0
+
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Flight.prepare .landing Embedded.hangar.models
-  Source.objects Source.scenes (edit Source.flight 16080 0)
+  Source.objects Source.scenes badLandingPath
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Flight.prepare .city City.flight.models
-  Media.city Media.directory (edit Media.motion 77068 0)
+  Media.city Media.directory badCityPath
 #guard_msgs (drop info) in
 #check_failure AssetCompiler.Flight.prepare .city City.flight.models
   (edit Media.city 786 43) Media.directory Media.motion
