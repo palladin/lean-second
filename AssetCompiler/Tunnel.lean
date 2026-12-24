@@ -12,7 +12,8 @@ def geometry (path : Bytes (2*(4097+2049))) (points : Bytes (138*64*4)) : Geomet
   let cosine := (path.slice (2*4097) (2*2048)).words.map (Fixed.ofWhole (u := .pixel))
   let wave (n : Nat) := sine.get (Fin.ofNat 4096 n)
   let center (t : Nat) :=
-    (-wave (3*t), addWord (wave (2*t) - cosine.get (Fin.ofNat 2048 t)) (wave 0))
+    let dy := subWord (wave (2*t)) (cosine.get (Fin.ofNat 2048 t))
+    (negWord (wave (3*t)), addWord dy (wave 0))
   let circles := Vector.ofFn fun i : Fin 71 =>
     let depth := 74 - i.val
     let radius : Fin 138 := ⟨16384 / (7*depth + 95), by

@@ -333,6 +333,16 @@ private theorem Span.render_get (piece : Span n) (mixer : Mixer α) (i : Fin n) 
   simp only [render, get_write _ _ _ _ i, Nat.zero_le, Nat.zero_add, true_and,
     Nat.sub_zero, Vector.getElem_replicate]
 
+private def Span.input (piece : Span 1) : MixSpec.Input :=
+  if h : 0 < piece.count.val then ⟨piece.next.volume, piece.read ⟨0,h⟩⟩
+  else MixSpec.silent
+
+private theorem Span.render_input (piece : Span 1) (mixer : Mixer α) :
+    (piece.render mixer)[0] = mixer.weight piece.input.volume piece.input.byte := by
+  rw [render_get _ _ (⟨0,by decide⟩ : Fin 1)]
+  simp only [input]
+  split <;> rfl
+
 /-- Every sample of a voice is precisely the first sample after skipping
     its prefix, including a release or a loop crossing inside the span. -/
 private theorem span_get (v : Voice) (first : Instant .source) (mixer : Mixer α) (i : Fin n) :
@@ -508,19 +518,35 @@ private def mix (player : Tracker) (song : Song rowCount) (mixer : Mixer α) (le
     Vector Stereo length.val × Tracker :=
   player.walk song length.val (.replicate _ ⟨0,0⟩) (put mixer) (Nat.le_refl _)
 
-/-- Observe a single source pair. An exhausted song leaves its slot unchanged. -/
-private def first (p : Tracker) (song : Song rows) (mixer : Mixer α) (z : Stereo) : Stereo :=
-  if 0 < p.remaining.val then mixer.combine ((p.chunk song 1).1.map (·.render mixer)) 0
-  else if h : p.beat.val < song.ticks then (p.advance song h).first song mixer z
+/-- Resolve all events at this source instant. The observer sees the eight
+    unweighted voice inputs, or keeps the supplied value at song end. -/
+private def first (p : Tracker) (song : Song rows) (observe : MixSpec.Inputs → α) (z : α) : α :=
+  if 0 < p.remaining.val then
+    let spans := (p.chunk song 1).1
+    observe fun v => (spans.get v).input
+  else if h : p.beat.val < song.ticks then (p.advance song h).first song observe z
   else z
 termination_by song.ticks - p.beat.val
 decreasing_by simp only [advance, Instant.next]; omega
 
-private theorem first_past (p : Tracker) (song : Song rows) (mixer : Mixer α) (z : Stereo)
+private theorem first_map (p : Tracker) (song : Song rows) (observe : MixSpec.Inputs → α)
+    (z : α) (f : α → β) :
+    f (p.first song observe z) = p.first song (f ∘ observe) (f z) := by
+  conv => lhs; rw [first]
+  conv => rhs; rw [first]
+  split
+  · rfl
+  · split
+    · exact first_map _ song observe z f
+    · rfl
+termination_by song.ticks - p.beat.val
+decreasing_by simp only [advance, Instant.next]; omega
+
+private theorem first_past (p : Tracker) (song : Song rows) (observe : MixSpec.Inputs → α) (z : α)
     {i : Nat} (past : p.remaining.val ≤ i) :
-    (p.skip song i).first song mixer z =
+    (p.skip song i).first song observe z =
       if h : p.beat.val < song.ticks then
-        (((p.chunk song p.remaining.val).2.advance song h).skip song (i-p.remaining.val)).first song mixer z
+        (((p.chunk song p.remaining.val).2.advance song h).skip song (i-p.remaining.val)).first song observe z
       else z := by
   have empty : (p.chunk song p.remaining.val).2.remaining.val = 0 := Nat.sub_self _
   rcases Nat.eq_or_lt_of_le past with eq | lt
@@ -538,14 +564,14 @@ private theorem chunk_first (p : Tracker) (song : Song rows) (mixer : Mixer α) 
     (i : Fin n) (fits : n ≤ p.remaining.val)
     (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
     mixer.combine ((p.chunk song n).1.map (·.render mixer)) i =
-      (p.skip song i.val).first song mixer z := by
+      (p.skip song i.val).first song mixer.column z := by
   erw [skip_within _ _ (by omega), first, ite_eq_left (show 0 < p.remaining.val - i.val by omega)]
-  apply mixer.pointwise
-  intro v
+  apply congrArg mixer.stereo
+  funext v
   have map_get {β γ : Type} {k} (xs : Vector β k) (f : β → γ) (j : Fin k) :
       (xs.map f).get j = f (xs.get j) := Vector.getElem_map _ j.isLt
   simp only [chunk, map_get, chunk_start p song valid (Nat.le_trans (Nat.le_of_lt i.isLt) fits)]
-  exact Voice.span_get _ _ _ i
+  exact (Voice.span_get _ _ _ i).trans (Voice.Span.render_input _ mixer)
 
 /-- An observer writes only the requested interval. Each pair written is
     the one obtained by skipping directly to that source position. -/
@@ -554,13 +580,13 @@ private theorem walk_get (p : Tracker) (song : Song rows) (mixer : Mixer α)
     (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
     (p.walk song n out (put mixer) fits).1[j.val] =
       if j.val < total-n then out[j.val]
-      else (p.skip song (j.val-(total-n))).first song mixer out[j.val] := by
+      else (p.skip song (j.val-(total-n))).first song mixer.column out[j.val] := by
   let k := min n p.remaining.val
   let part := p.chunk song k
   let written := put mixer (total := total) (total-n) (by unfold k; omega) part.1 out
   have slot : written[j.val] =
       if total-n ≤ j.val ∧ j.val < total-n+k then
-        (p.skip song (j.val-(total-n))).first song mixer out[j.val]
+        (p.skip song (j.val-(total-n))).first song mixer.column out[j.val]
       else out[j.val] := by
     unfold written put
     rw [get_write _ _ _ _ j]
@@ -578,7 +604,7 @@ private theorem walk_get (p : Tracker) (song : Song rows) (mixer : Mixer α)
     · split <;> split <;> first | rfl | omega
     · rename_i past
       rw [ite_eq_right (by omega), ite_eq_right (by omega)]
-      rw [first_past p song mixer _ (by omega), dite_eq_left h.2]
+      rw [first_past p song mixer.column _ (by omega), dite_eq_left h.2]
       erw [Nat.min_eq_right (Nat.le_of_lt h.1), show j.val - (total - (n-p.remaining.val)) =
         j.val - (total-n) - p.remaining.val by omega]
   · rename_i done
@@ -622,7 +648,20 @@ decreasing_by
   omega
 
 private def pairAt (song : Song rows) (mixer : Mixer α) (i : Nat) : Stereo :=
-  ((initial song).skip song i).first song mixer ⟨0,0⟩
+  ((initial song).skip song i).first song mixer.column ⟨0,0⟩
+
+/-- The tracker supplies only byte and volume to the mixing specification. -/
+def inputsAt (song : Song rows) (i : Instant .source) : MixSpec.Inputs :=
+  ((initial song).skip song i.val).first song id (fun _ => MixSpec.silent)
+
+private theorem pairAt_spec (song : Song rows) (mixer : Mixer α) (spec : MixSpec.Inputs → Int × Int)
+    (column : ∀ xs, (mixer.column xs).channels = spec xs)
+    (quiet : spec (fun _ => MixSpec.silent) = (0,0)) (i : Nat) :
+    (pairAt song mixer i).channels = spec (inputsAt song ⟨i⟩) := by
+  unfold pairAt inputsAt
+  rw [first_map _ _ _ _ Stereo.channels, first_map _ _ id _ spec, quiet,
+    show Stereo.channels ∘ mixer.column = spec from funext column]
+  rfl
 
 private theorem mix_get (song : Song rows) (mixer : Mixer α) (start : Nat)
     (count : Duration .source) (i : Nat) (hi : i < count.val) :
@@ -698,6 +737,23 @@ def sampleAt (song : Song rows) (t : Instant .output) (gain : Fade) : Stereo :=
     let (pos,phase) := DMA.position t
     let pair := Tracker.pairAt song (Mixer.dma gain)
     Mixer.interpolatePair (pair pos.val) (pair (pos.val+1)) phase
+
+/-- The player implements the integer mixing equations for any tracker inputs
+    and fade. Tracker events and instrument reads are shared with playback. -/
+theorem sampleAt_spec (song : Song rows) (t : Instant .output) (level : Fin 129) :
+    (sampleAt song t (.ofFin level)).channels =
+      MixSpec.output song.timing (Tracker.inputsAt song) t level := by
+  cases h : song.timing with
+  | continuous =>
+    simp only [sampleAt, h, MixSpec.output]
+    exact Tracker.pairAt_spec song _ _ (fun xs => Mixer.continuous_column xs level)
+      (MixSpec.continuous_silent level) _
+  | dma =>
+    have pair := Tracker.pairAt_spec song _ _ (fun xs => Mixer.dma_column xs level) (MixSpec.dma_silent level)
+    simp only [sampleAt, h, MixSpec.output, Mixer.interpolatePair_channels, pair,
+      DMA.position, DMA.advance, Instant.since, Instant.val_zero, Nat.sub_zero,
+      show (0 : DMA.Phase).val = 0 by rfl, Nat.zero_add, Nat.mul_comm DMA.step]
+    rfl
 
 theorem stream_get (song : Song rows) (start : Instant .output) (count : Duration .output)
     (gain : Fade) (i : Fin count.val) :

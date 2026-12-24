@@ -1,47 +1,63 @@
 import Second.Fixed
 import Second.Time
 import Second.Audio.DMA
+import Second.Audio.MixSpec
+
+/-- Signed values of the left and right PCM channels. -/
+def Second.Stereo.channels (s : Second.Stereo) : Int × Int := (s.left.toInt, s.right.toInt)
 
 namespace Second.Audio
 
 abbrev Fade := BoundedFixed .scalar 7 0 128
 
+/-- Every legal fade corresponds to one of the 129 integer levels. -/
+theorem Fade.exists_level (gain : Fade) : ∃ level : Fin 129, gain = .ofFin level := by
+  cases gain
+  rename_i n lo hi
+  refine ⟨⟨n.toNat,by omega⟩, ?_⟩
+  simp only [BoundedFixed.ofFin, Int.toNat_of_nonneg lo]
+
 /-- A mixer chooses the representation of one voice, its gain curve and
     the way it combines eight simultaneous contributions into stereo. -/
 structure Mixer (Signal : Type) where
-  silent : Signal
   weight : Fin 65 → UInt8 → Signal
-  combine : {n : Nat} → Vector (Vector Signal n) 8 → Fin n → Stereo
-  /-- Combining a column can only observe those eight simultaneous values. -/
-  pointwise : ∀ {n k} (a : Vector (Vector Signal n) 8) (b : Vector (Vector Signal k) 8)
-    (i : Fin n) (j : Fin k), (∀ v, (a.get v).get i = (b.get v).get j) →
-      combine a i = combine b j
+  /-- A mixer can only observe the eight simultaneous signals. -/
+  stereo : (Fin 8 → Signal) → Stereo
 
 namespace Mixer
 
+@[inline] def silent (m : Mixer α) : α := m.weight 0 128
+
+@[inline] def combine (m : Mixer α) (tracks : Vector (Vector α n) 8) (i : Fin n) : Stereo :=
+  m.stereo fun v => (tracks.get v).get i
+
+/-- Changing any other column cannot affect this stereo pair. -/
+theorem pointwise (m : Mixer α) (a : Vector (Vector α n) 8) (b : Vector (Vector α k) 8)
+    (i : Fin n) (j : Fin k) (same : ∀ v, (a.get v).get i = (b.get v).get j) :
+    m.combine a i = m.combine b j :=
+  congrArg m.stereo (funext same)
+
 private abbrev Level (bits : Nat) (lo hi : Int) := BoundedFixed .amplitude bits lo hi
 
-private def lane (tracks : Vector (Vector (Level bits lo hi) n) 8) (i : Fin n) (side : Fin 2) :=
-  let voice (j : Fin 4) := (tracks.get ⟨2*j.val + side.val, by omega⟩).get i
+private def lane (tracks : Fin 8 → Level bits lo hi) (side : Fin 2) :=
+  let voice (j : Fin 4) := tracks ⟨2*j.val + side.val, by omega⟩
   ((voice 0).add (voice 1)).add ((voice 2).add (voice 3))
 
 /-- The five-part cut mixes at the output rate with 3:1 stereo panning. -/
 def continuous (fade : Fade) : Mixer (Level 8 (-32768 * 64) (32512 * 64)) where
-  silent := .ofScaled 0
   weight vol :=
     let gain := BoundedFixed.ofFin (u := .scalar) (f := 8) vol
     fun byte =>
       have := byte.toNat_lt
       let signal : Level 0 (-32768) 32512 := .ofScaled (((byte.toNat : Int) - 128) * 256)
       signal.scale gain
-  combine tracks i :=
+  stereo tracks :=
     let pan (near far : Fin 2) :=
       let weighted (side : Fin 2) (n : Int) :=
-        (lane tracks i side).scale (BoundedFixed.constant (f := 2) n)
+        (lane tracks side).scale (BoundedFixed.constant (f := 2) n)
       let sum := (weighted near 3).add (weighted far 1)
       (sum.scale fade).trunc.toInt16.whole
     ⟨pan 0 1, pan 1 0⟩
-  pointwise _ _ _ _ same := by simp only [lane, same]
 
 /-- STMIK scales the unsigned byte and its silence level independently.
     Their difference is in half units of the final eight-bit output. -/
@@ -53,17 +69,15 @@ private def contribution (gain : Fin 256) (byte : UInt8) : Level 1 (-127) 127 :=
 /-- Four voices per side. The Sound Blaster receives the odd channels
     first. Saturation happens once, after all four additions. -/
 def dma (fade : Fade) : Mixer (Level 1 (-127) 127) where
-  silent := .ofScaled 0
   weight vol :=
     let master := (BoundedFixed.ofFin (u := .scalar) (f := 0) vol).scale fade
     let v := min 63 (master.down 0).whole.toNat
     contribution ⟨v * 255 / 63, by omega⟩
-  combine tracks i :=
+  stereo tracks :=
     let channel (side : Fin 2) :=
-      let sample := ((lane tracks i side).down 0).clip (-128) 127
+      let sample := ((lane tracks side).down 0).clip (-128) 127
       (sample.scale (BoundedFixed.constant (f := 0) 256)).toInt16.whole
     ⟨channel 1, channel 0⟩
-  pointwise _ _ _ _ same := by simp only [lane, same]
 
 /-- Convex interpolation preserves the signed PCM bounds. -/
 private def interpolate (a b : Int16) (phase : DMA.Phase) : Int16 :=
@@ -105,6 +119,42 @@ theorem resample_get (count : Duration .output) (phase : DMA.Phase)
     (resample count phase source)[i.val] =
       interpolatePair source[pos.1.val] source[pos.1.val+1] pos.2 := by
   simp only [resample, Vector.getElem_ofFn]
+  rfl
+
+/-- Mix a single column of unweighted voice inputs. -/
+def column (m : Mixer α) (xs : MixSpec.Inputs) : Stereo :=
+  m.stereo fun j => m.weight (xs j).volume (xs j).byte
+
+private theorem pcm_exact (x : BoundedFixed u 0 lo hi) (l : -(2^15 : Int) ≤ lo)
+    (h : hi < (2^15 : Int)) : (x.toInt16 l h).whole.toInt = x.whole := by
+  cases x
+  rename_i a ha hb
+  exact Int16.toInt_ofInt_of_le (Int.le_trans l ha) (Int.lt_of_le_of_lt hb h)
+
+private theorem pan (a b f : Int) :
+    ((256*a*3 + 256*b*1)*f).tdiv (2^(8+2+7)) = ((3*a+b)*f).tdiv 512 := by
+  rw [Int.mul_assoc, Int.mul_comm a 3, Int.mul_one, ← Int.mul_add, Int.mul_assoc]
+  exact Int.mul_tdiv_mul_of_pos _ 512 (show (0:Int) < 256 by decide)
+
+theorem continuous_column (xs : MixSpec.Inputs) (f : Fin 129) :
+    ((continuous (.ofFin f)).column xs).channels = MixSpec.continuous xs f := by
+  simp only [Stereo.channels, column, continuous, lane, pcm_exact, MixSpec.continuous]
+  simp only [BoundedFixed.whole, BoundedFixed.trunc, BoundedFixed.scale,
+    BoundedFixed.constant, BoundedFixed.ofScaled, BoundedFixed.add, BoundedFixed.ofFin]
+  have scale (x v : Int) : x*256*v = 256*(x*v) := by rw [Int.mul_comm x, Int.mul_assoc]
+  simp only [scale, ← Int.mul_add, pan, Int.add_assoc] <;> rfl
+
+theorem dma_column (xs : MixSpec.Inputs) (f : Fin 129) :
+    ((dma (.ofFin f)).column xs).channels = MixSpec.dma xs f := by
+  simp only [Stereo.channels, column, dma, lane, pcm_exact, MixSpec.dma]
+  simp only [BoundedFixed.whole, BoundedFixed.down, BoundedFixed.scale, BoundedFixed.clip,
+    BoundedFixed.constant, BoundedFixed.ofScaled, BoundedFixed.add, BoundedFixed.ofFin, contribution]
+  simp only [Int.mul_comm 256, Int.add_assoc] <;> rfl
+
+theorem interpolatePair_channels (a b : Stereo) (phase : DMA.Phase) :
+    (interpolatePair a b phase).channels =
+      MixSpec.interpolate a.channels b.channels phase := by
+  simp only [Stereo.channels, interpolatePair, interpolate, pcm_exact]
   rfl
 
 end Mixer

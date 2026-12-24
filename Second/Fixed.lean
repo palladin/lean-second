@@ -73,12 +73,13 @@ def ofSteps (steps : Int) : Angle := ⟨steps⟩
 
 def phase (a : Angle) : Fin 1024 := Fin.ofNat 1024 (a.raw % 1024).toNat
 
--- Unbounded carriers are closed under addition. For a finite carrier,
--- `addExact` requires evidence that the sum is representable.
+-- Ordinary arithmetic keeps the semantics of Int and Nat. Machine
+-- carriers require a proof that the mathematical result fits.
 instance : Add (Fixed u f Int) := ⟨fun x y => ⟨x.raw + y.raw⟩⟩
 instance : Add (Fixed u f Nat) := ⟨fun x y => ⟨x.raw + y.raw⟩⟩
-instance [Sub α] : Sub (Fixed u f α) := ⟨fun x y => ⟨x.raw - y.raw⟩⟩
-instance [Neg α] : Neg (Fixed u f α) := ⟨fun x => ⟨-x.raw⟩⟩
+instance : Sub (Fixed u f Int) := ⟨fun x y => ⟨x.raw - y.raw⟩⟩
+instance : Sub (Fixed u f Nat) := ⟨fun x y => ⟨x.raw - y.raw⟩⟩
+instance : Neg (Fixed u f Int) := ⟨fun x => ⟨-x.raw⟩⟩
 instance [Mod α] : Mod (Fixed u f α) := ⟨fun x y => ⟨x.raw % y.raw⟩⟩
 instance [LT α] : LT (Fixed u f α) := ⟨fun x y => x.raw < y.raw⟩
 instance [LT α] [DecidableLT α] : DecidableLT (Fixed u f α) :=
@@ -91,6 +92,35 @@ abbrev SumFits [Binary α] (x y : Fixed u f α) : Prop :=
 @[inline] def addExact [Binary α] (x y : Fixed u f α)
     (h : x.SumFits y := by first | rfl | decide +kernel) : Fixed u f α :=
   .literal _ h
+
+/-- Subtract in Int so only the final difference must fit. In particular,
+    a signed minimum can be subtracted from itself. -/
+abbrev DiffFits [Binary α] (x y : Fixed u f α) : Prop :=
+  Fits α (Binary.decode x.raw - Binary.decode y.raw)
+
+@[inline] def subExact [Binary α] (x y : Fixed u f α)
+    (h : x.DiffFits y := by first | rfl | decide +kernel) : Fixed u f α :=
+  .literal _ h
+
+abbrev NegFits [Binary α] (x : Fixed u f α) : Prop :=
+  Fits α (-Binary.decode x.raw)
+
+@[inline] def negExact [Binary α] (x : Fixed u f α)
+    (h : x.NegFits := by first | rfl | decide +kernel) : Fixed u f α :=
+  .literal _ h
+
+private theorem decode_negExact [Binary α] (y : Fixed u f α) (h : y.NegFits) :
+    Binary.decode (y.negExact h).raw = -Binary.decode y.raw := h
+
+/-- Subtracting a representable negation has exactly the range check of addition. -/
+theorem diffFits_negExact [Binary α] (x y : Fixed u f α) (h : y.NegFits) :
+    x.DiffFits (y.negExact h) ↔ x.SumFits y := by
+  unfold DiffFits SumFits
+  rw [decode_negExact, Int.sub_neg]
+
+theorem subExact_negExact [Binary α] (x y : Fixed u f α) (h : y.NegFits) (sum : x.SumFits y) :
+    x.subExact (y.negExact h) ((diffFits_negExact x y h).mpr sum) = x.addExact y sum := by
+  simp only [subExact, addExact, decode_negExact, Int.sub_neg]
 
 /-- The product is computed in Int. For runtime operands, BoundedFixed.scale
     supplies an interval for the entire computation before choosing storage. -/

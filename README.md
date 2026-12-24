@@ -75,7 +75,9 @@ To build the Linux archive from another host, use Docker with Linux amd64 suppor
 docker build --platform linux/amd64 --output type=local,dest=build/linux-x86_64 .
 ```
 
-`lake test` checks the full, short and hidden shows against separate video and audio hashes. Each tick contributes the frame dimensions, RGB24 pixels and stereo PCM bytes. The hashes use the pinned Lean toolchain’s `ByteArray.hash` and `mixHash`.
+Lean proves that seeking and splitting preserve every stereo sample. Given the tracker’s eight voice inputs, [`Player.sampleAt_spec`](Second/Audio/Player.lean) also proves that the mixer follows [integer equations](Second/Audio/MixSpec.lean) for gain, panning, clipping and interpolation. The tracker supplies the same bytes and volumes to both sides of that proof.
+
+`lake test` checks the full, short and hidden shows against this port’s video and audio hashes. Each tick contributes the frame dimensions, RGB24 pixels and stereo PCM bytes. The hashes use the pinned Lean toolchain’s `ByteArray.hash` and `mixHash`. To measure fidelity to the DOS demo, [compare the audio](tools/compare_audio.py) with a separate SRAV recording.
 
 Run `python3 tools/check_sdl.py` to compare SDL audio with WAV exports. To run both checks on Linux without exporting a build image, use
 

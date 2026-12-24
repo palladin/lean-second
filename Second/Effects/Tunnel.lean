@@ -71,7 +71,7 @@ def paint (g : Geometry) (t : Fin 1061) (history : History) :
         unfold UInt8.size
         dsimp [ramp]
         split <;> omega)
-      stroke slot shape (x - eye.1, y - eye.2) ink history[slot]
+      stroke slot shape (subWord x eye.1, subWord y eye.2) ink history[slot]
 
 def scene (geometry : Geometry) (timing : Timing stores 1061) : Scene 1061 :=
   Scene.stateful (initial, (⟨.fill 0⟩ : Memory)) fun t (history,page) =>

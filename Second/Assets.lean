@@ -127,13 +127,23 @@ end Zoom
 namespace Tunnel
 abbrev Coordinate := Fixed .pixel 0 UInt16
 
-/-- The tunnel adds signed displacements in a 16-bit register before
+/-- The tunnel computes signed displacements in 16-bit registers before
     clipping. A negative displacement can wrap back onto the screen. -/
 @[inline] def addWord (x y : Coordinate) : Coordinate := .ofWhole (x.whole + y.whole)
+@[inline] def subWord (x y : Coordinate) : Coordinate := .ofWhole (x.whole - y.whole)
+@[inline] def negWord (x : Coordinate) : Coordinate := .ofWhole (-x.whole)
 
 theorem addWord_toNat (x y : Coordinate) :
     (addWord x y).whole.toNat = (x.whole.toNat + y.whole.toNat) % 65536 :=
   UInt16.toNat_add x.whole y.whole
+
+theorem subWord_toNat (x y : Coordinate) :
+    (subWord x y).whole.toNat = (65536 - y.whole.toNat + x.whole.toNat) % 65536 :=
+  UInt16.toNat_sub x.whole y.whole
+
+theorem negWord_toNat (x : Coordinate) :
+    (negWord x).whole.toNat = (65536 - x.whole.toNat) % 65536 :=
+  UInt16.toNat_neg x.whole
 
 abbrev Point := Coordinate × Coordinate
 abbrev Circle := Vector Point 64

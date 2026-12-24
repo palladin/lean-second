@@ -43,6 +43,29 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #check_failure (fun (x : MachineFixed .pixel 8 0) => x + x)
 #guard_msgs (drop info) in
 #check_failure (fun (x : Tunnel.Coordinate) => x + x)
+-- A negative subtrahend must not bypass the sum check.
+#guard_msgs (drop info) in
+#check_failure (.literal (2^63-1) : Pixel) - (.literal (-1) : Pixel)
+#guard_msgs (drop info) in
+#check_failure -(.literal (-(2^63)) : Pixel)
+#guard_msgs (drop info) in
+#check_failure (.literal (2^63-1) : Pixel).subExact (.literal (-1))
+#guard_msgs (drop info) in
+#check_failure (.literal (-(2^63)) : Pixel).subExact (.literal 1)
+#guard_msgs (drop info) in
+#check_failure (.literal (-(2^63)) : Pixel).negExact
+#guard_msgs (drop info) in
+#check_failure (fun (x : MachineFixed .pixel 8 0) => x - x)
+#guard_msgs (drop info) in
+#check_failure (fun (x : MachineFixed .pixel 8 0) => -x)
+#guard_msgs (drop info) in
+#check_failure (fun (x : Tunnel.Coordinate) => x - x)
+#guard_msgs (drop info) in
+#check_failure (fun (x : Tunnel.Coordinate) => -x)
+#guard_msgs (drop info) in
+#check_failure (.literal 0 : Fixed .pixel 0 UInt16).subExact (.literal 1)
+#guard_msgs (drop info) in
+#check_failure (.literal 1 : Fixed .pixel 0 UInt16).negExact
 #guard_msgs (drop info) in
 #check_failure position.down 17
 #guard_msgs (drop info) in
@@ -119,6 +142,12 @@ example : Second.Data.parse ⟨#[1,2]⟩ Second.Data.word = some 513 := by nativ
 example : (Second.Data.readAt ⟨#[1]⟩ 1 Second.Data.byte).isNone := by native_decide
 example : (Second.Data.parse ⟨#[1,2]⟩ Second.Data.byte).isNone := by native_decide
 
+example [Binary α] (x y : Fixed u 0 α) (h : x.DiffFits y) :
+    Binary.decode (x.subExact y h).whole = Binary.decode x.whole - Binary.decode y.whole := h
+
+example [Binary α] (x : Fixed u 0 α) (h : x.NegFits) :
+    Binary.decode (x.negExact h).whole = -Binary.decode x.whole := h
+
 private def arithmetic : IO Unit := do
   let product : Fixed .pixel 30 Int64 := position.scale half
   let result : Pixel := product.down 16
@@ -134,6 +163,12 @@ private def arithmetic : IO Unit := do
     "unbounded fixed-point sums"
   expect ((byte.addExact (.literal 1)).whole.toInt == 127 &&
     (almost.addExact (.literal 1)).whole == Int64.maxValue) "exact sums at carrier limits"
+  let lo : Fixed .pixel 0 Int64 := .ofWhole Int64.minValue
+  let hi : Fixed .pixel 0 Int64 := .ofWhole Int64.maxValue
+  let near := lo.subExact (.literal (-1))
+  expect ((lo.subExact lo).whole == 0 && near.negExact.whole == Int64.maxValue &&
+    (hi.negExact.subExact (.literal 1)).whole == Int64.minValue)
+    "exact differences and negation at carrier limits"
   let signed : MachineFixed .world 8 1 := .literal (-3)
   expect ((signed.down 0).whole.toInt == -2) "signed BitVec shift"
   let edge : Edge := ⟨7, position, .literal 32768, .literal 256, .literal 64⟩
@@ -1016,7 +1051,9 @@ private def dotScanout : IO Unit := do
           pages.visible.pixels[16000] == 14 && pages.memory.latched.visible.pixels[15999] == 13)
     "a late write misses the current row and persists into the next refresh"
   let origin : Tunnel.Point := (.ofWhole 0,.ofWhole 0)
-  let shifted := Tunnel.project (.ofWhole 1,.ofWhole 2) (.ofWhole 65535,.ofWhole 65535)
+  let dx := Tunnel.negWord (.ofWhole 1)
+  let dy := Tunnel.subWord (.ofWhole 0) (.ofWhole 1)
+  let shifted := Tunnel.project (.ofWhole 1,.ofWhole 2) (dx,dy)
   expect (match shifted with | .plot dst => dst.val == 320 | _ => false)
     "tunnel displacement wraps before clipping"
   let outside := Tunnel.project (.ofWhole 390,.ofWhole 30) origin
@@ -1432,21 +1469,45 @@ private theorem unpack16 (x : Int16) :
   rw [eq]
   simp
 
--- Reconstruct the signed sample at any position in a rendered block
--- using only the actual four little-endian bytes supplied to SDL.
-example (song : Audio.Song rows) (start : Instant .output) (tick : Nat)
+private def decodePair (b : Block tick) (i : Fin (samplesIn ⟨tick⟩).val) : Stereo :=
+  let word := fun (lo hi : UInt8) => (lo.toNat + 256 * hi.toNat).toUInt16.toInt16
+  let decode := fun bytes : UInt8 × UInt8 × UInt8 × UInt8 =>
+    Stereo.mk (word bytes.1 bytes.2.1) (word bytes.2.2.1 bytes.2.2.2)
+  decode (b.pcm.get ⟨i.val*4, by omega⟩, b.pcm.get ⟨i.val*4+1, by omega⟩,
+    b.pcm.get ⟨i.val*4+2, by omega⟩, b.pcm.get ⟨i.val*4+3, by omega⟩)
+
+private theorem pcm_sampleAt (song : Audio.Song rows) (start : Instant .output) (tick : Nat)
     (gain : Audio.Fade) (i : Fin (samplesIn ⟨tick⟩).val) :
-    let b : Block tick := ((Audio.Player.seek song start).render song ⟨tick⟩ gain).1
-    let word := fun (lo hi : UInt8) => (lo.toNat + 256 * hi.toNat).toUInt16.toInt16
-    let decode := fun bytes : UInt8 × UInt8 × UInt8 × UInt8 =>
-      Stereo.mk (word bytes.1 bytes.2.1) (word bytes.2.2.1 bytes.2.2.2)
-    decode (b.pcm.get ⟨i.val*4, by omega⟩, b.pcm.get ⟨i.val*4+1, by omega⟩,
-      b.pcm.get ⟨i.val*4+2, by omega⟩, b.pcm.get ⟨i.val*4+3, by omega⟩) =
-        Audio.Player.sampleAt song (start + (⟨i.val⟩ : Duration .output)) gain := by
-  intro b word decode
-  rw [b.pcm_sample i]
-  simp only [decode, word, unpack16]
+    decodePair ((Audio.Player.seek song start).render song ⟨tick⟩ gain).1 i =
+      Audio.Player.sampleAt song (start + (⟨i.val⟩ : Duration .output)) gain := by
+  unfold decodePair
+  rw [Block.pcm_sample _ i]
+  simp only [unpack16]
   exact Audio.Player.stream_get song start (samplesIn ⟨tick⟩) gain i
+
+-- Decode the actual four PCM bytes and compare with the integer equations.
+-- The same fade level must account for every pair in the block.
+example (song : Audio.Song rows) (start : Instant .output) (tick : Nat) (gain : Audio.Fade) :
+    ∃ level : Fin 129, gain = .ofFin level ∧ ∀ i : Fin (samplesIn ⟨tick⟩).val,
+      (decodePair ((Audio.Player.seek song start).render song ⟨tick⟩ gain).1 i).channels =
+        Audio.MixSpec.output song.timing (Audio.Tracker.inputsAt song)
+          (start + (⟨i.val⟩ : Duration .output)) level := by
+  obtain ⟨level,rfl⟩ := gain.exists_level
+  exact ⟨level, rfl, fun i => by rw [pcm_sampleAt, Audio.Player.sampleAt_spec]⟩
+
+-- A single negative impulse distinguishes the two pan laws and exercises
+-- rounding between a negative DMA pair and the subsequent silence.
+private def impulse : Audio.MixSpec.Inputs :=
+  fun i => if i = 0 then ⟨64,0⟩ else Audio.MixSpec.silent
+
+example : Audio.MixSpec.continuous impulse 128 = (-6144,-2048) := by decide
+example : Audio.MixSpec.continuous (fun _ => ⟨1,127⟩) 1 = (0,0) := by decide
+example : Audio.MixSpec.dma impulse 128 = (0,-16384) := by decide
+example : Audio.MixSpec.output (.dma {})
+    (fun t => if t.val = 0 then impulse else fun _ => Audio.MixSpec.silent) 1 128 =
+      (0,-9558) := by decide
+example : Audio.MixSpec.dma (fun i => ⟨64, if i.val % 2 = 0 then 0 else 255⟩) 128 =
+    (32512,-32768) := by decide
 
 -- Every named cue must show the expected scene for its entire duration,
 -- independently of the choice of artwork.
