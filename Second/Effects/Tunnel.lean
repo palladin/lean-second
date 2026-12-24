@@ -35,8 +35,8 @@ def Destination.erase : Destination → Fin 65536
   | .plot dst => dst.castLE (by decide)
 
 def project (p shift : Point) : Destination :=
-  let x := (p.1 + shift.1).whole.toFin
-  let y := (p.2 + shift.2).whole.toNat
+  let x := (addWord p.1 shift.1).whole.toFin
+  let y := (addWord p.2 shift.2).whole.toNat
   if hx : x.val < 320 then
     if hy : y < 200 then .plot ⟨320*y+x.val,by omega⟩
     else .outsideRow ⟨x.val,hx⟩

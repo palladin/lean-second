@@ -55,6 +55,46 @@ structure Tracker where
 structure Player extends Tracker where
   phase : DMA.Phase := 0
 
+/-- Both voice rendering and stereo mixing fill bounded slices of a vector. -/
+@[inline] private def write (out : Vector α total) (offset : Nat) (fits : offset + n ≤ total)
+    (f : Fin n → α) : Vector α total := Id.run do
+  let mut result := out
+  for h : i in [:n] do
+    result := result.set (offset+i) (f ⟨i,h.upper⟩) (by have : i < n := h.upper; omega)
+  return result
+
+private theorem get_write (out : Vector α total) (offset : Nat) (fits : offset + n ≤ total)
+    (f : Fin n → α) (j : Fin total) :
+    (write out offset fits f)[j.val] =
+      if h : offset ≤ j.val ∧ j.val < offset + n then f ⟨j.val-offset,by omega⟩
+      else out[j.val] := by
+  suffices ∀ (k i : Nat) (size : i+k = n) (buf : Vector α total),
+      (Id.run <| forIn' (m := Id) (List.range' i k) buf fun t ht acc =>
+        have bound : t < n := by obtain ⟨_,_,_⟩ := List.mem_range'.mp ht; omega
+        ForInStep.yield (acc.set (offset+t) (f ⟨t,bound⟩) (by omega)))[j.val] =
+        if h : offset+i ≤ j.val ∧ j.val < offset+n then f ⟨j.val-offset,by omega⟩
+        else buf[j.val] by
+    simpa only [write, Id.run, bind, pure, Std.Legacy.Range.forIn'_eq_forIn'_range',
+      Std.Legacy.Range.size, Nat.add_zero, Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one] using
+      this n 0 (Nat.zero_add _) out
+  intro k
+  induction k with
+  | zero =>
+    intro i size buf
+    simp only [List.range'_zero, List.forIn'_nil]
+    rw [dite_eq_right (by omega)]
+    rfl
+  | succ k ih =>
+    intro i size buf
+    simp only [List.range'_succ, List.forIn'_cons, bind]
+    rw [ih (i+1) (by omega)]
+    split <;> split
+    · rfl
+    · omega
+    · have atIndex : j.val = offset+i := by omega
+      simp only [Vector.getElem_set, atIndex, ↓reduceIte, Nat.add_sub_cancel_left]
+    · simp only [Vector.getElem_set, ite_eq_right (show offset+i ≠ j.val by omega)]
+
 namespace Voice
 
 private def atSample (index : Nat) : Playhead :=
@@ -280,13 +320,44 @@ private theorem span_add (v : Voice) (first : Instant .source) (a b : Nat) :
   rcases h : v.sample with _ | ⟨_,clip⟩ <;>
     simp only [span, h, ← Fixed.cursorAfter.eq_def, Fixed.cursorAfter_add, beforeRelease_add]
 
-private def Span.render (piece : Span n) (mixer : Mixer α) : Vector α n := Id.run do
+private def Span.render (piece : Span n) (mixer : Mixer α) : Vector α n :=
   let weight := mixer.weight piece.next.volume
-  let mut result := Vector.replicate n mixer.silent
-  for h : i in [:piece.count.val] do
-    let i : Fin piece.count.val := ⟨i,h.upper⟩
-    result := result.set i.val (weight (piece.read i)) (by omega)
-  return result
+  write (.replicate n mixer.silent) 0 (n := piece.count.val) (by omega)
+    fun i => weight (piece.read i)
+
+private theorem Span.render_get (piece : Span n) (mixer : Mixer α) (i : Fin n) :
+    (piece.render mixer)[i.val] =
+      if h : i.val < piece.count.val then
+        mixer.weight piece.next.volume (piece.read ⟨i.val,h⟩)
+      else mixer.silent := by
+  simp only [render, get_write _ _ _ _ i, Nat.zero_le, Nat.zero_add, true_and,
+    Nat.sub_zero, Vector.getElem_replicate]
+
+/-- Every sample of a voice is precisely the first sample after skipping
+    its prefix, including a release or a loop crossing inside the span. -/
+private theorem span_get (v : Voice) (first : Instant .source) (mixer : Mixer α) (i : Fin n) :
+    ((v.span first n).render mixer)[i.val] =
+      (((v.span first i.val).next.span (first + (⟨i.val⟩ : Duration .source)) 1).render mixer)[0] := by
+  rcases h : v.sample with _ | ⟨length,clip⟩
+  · simp [span, h, Span.render_get _ _ i, Span.render_get _ _ (⟨0, by decide⟩ : Fin 1)]
+  · have prior : beforeRelease v.release first i.val =
+        min i.val (beforeRelease v.release first n) := by
+      cases v.release <;> simp [beforeRelease] <;> omega
+    have single : beforeRelease v.release (first + (⟨i.val⟩ : Duration .source)) 1 =
+        min 1 (beforeRelease v.release first n - i.val) := by
+      cases v.release <;> simp [beforeRelease, Instant.since] <;> omega
+    have advance : (v.span first i.val).next =
+        { v with cursor :=
+          v.cursor.cursorAfter v.stride.toNat clip.repeatFrom (beforeRelease v.release first i.val) } := by
+      simp [span, h, Fixed.cursorAfter]
+    rw [advance]
+    simp only [span, h]
+    rw [Span.render_get _ _ i, Span.render_get _ _ (⟨0, by decide⟩ : Fin 1)]
+    have read := Fixed.positions_read v.cursor v.stride.toNat clip.repeatFrom
+      (beforeRelease v.release first n) i.val
+      (fun p => mixer.weight v.volume (clip.pcm.get ⟨_,p.property⟩)) mixer.silent
+    rw [← prior, ← single] at read
+    exact read
 
 end Voice
 
@@ -324,17 +395,20 @@ private theorem chunk_zero (p : Tracker) (song : Song rows) : (p.chunk song 0).2
   simp only [chunk, Vector.map_map, Function.comp_def, Voice.span_zero, Vector.map_id',
     Nat.sub_zero]
 
+private theorem chunk_start (p : Tracker) (song : Song rows) {a : Nat}
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) (fits : a ≤ p.remaining.val) :
+    (⟨(song.sourceBoundary p.beat).val - (p.remaining.val - a)⟩ : Instant .source) =
+      (⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩ : Instant .source) +
+        (⟨a⟩ : Duration .source) := by
+  apply congrArg Instant.mk
+  dsimp only
+  omega
+
 private theorem chunk_add (p : Tracker) (song : Song rows) (a b : Nat)
     (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) (fits : a ≤ p.remaining.val) :
     ((p.chunk song a).2.chunk song b).2 = (p.chunk song (a+b)).2 := by
-  let first : Instant .source := ⟨(song.sourceBoundary p.beat).val - p.remaining.val⟩
-  have shift : (⟨(song.sourceBoundary p.beat).val - (p.remaining.val - a)⟩ : Instant .source) =
-      first + (⟨a⟩ : Duration .source) := by
-    change Instant.mk _ = Instant.mk (_ + a)
-    congr 1
-    dsimp [first]
-    omega
-  simp only [chunk, Vector.map_map, Function.comp_def, shift, first, Voice.span_add, Nat.sub_add_eq]
+  simp only [chunk, Vector.map_map, Function.comp_def,
+    chunk_start p song valid fits, Voice.span_add, Nat.sub_add_eq]
 
 private abbrev Observer (total : Nat) (σ : Type) :=
   {size : Nat} → (offset : Nat) → offset + size ≤ total → Vector (Voice.Span size) 8 → σ → σ
@@ -424,15 +498,100 @@ decreasing_by
   simp only [advance, Instant.next, chunk]
   omega
 
+/-- Write each mixed span into its own slice of the output. -/
+@[inline] private def put (mixer : Mixer α) : Observer total (Vector Stereo total) :=
+  fun offset fits pieces output =>
+    let tracks := pieces.map (·.render mixer)
+    write output offset fits (mixer.combine tracks)
+
 private def mix (player : Tracker) (song : Song rowCount) (mixer : Mixer α) (length : Duration .source) :
     Vector Stereo length.val × Tracker :=
-  player.walk song length.val (.replicate _ ⟨0,0⟩) (fun {size} offset fits pieces output => Id.run do
-    let tracks := pieces.map (·.render mixer)
-    let mut out := output
-    for h : i in [:size] do
-      let sample := mixer.combine tracks ⟨i,h.upper⟩
-      out := out.set (offset+i) sample (by have : i < size := h.upper; omega)
-    return out) (Nat.le_refl _)
+  player.walk song length.val (.replicate _ ⟨0,0⟩) (put mixer) (Nat.le_refl _)
+
+/-- Observe a single source pair. An exhausted song leaves its slot unchanged. -/
+private def first (p : Tracker) (song : Song rows) (mixer : Mixer α) (z : Stereo) : Stereo :=
+  if 0 < p.remaining.val then mixer.combine ((p.chunk song 1).1.map (·.render mixer)) 0
+  else if h : p.beat.val < song.ticks then (p.advance song h).first song mixer z
+  else z
+termination_by song.ticks - p.beat.val
+decreasing_by simp only [advance, Instant.next]; omega
+
+private theorem first_past (p : Tracker) (song : Song rows) (mixer : Mixer α) (z : Stereo)
+    {i : Nat} (past : p.remaining.val ≤ i) :
+    (p.skip song i).first song mixer z =
+      if h : p.beat.val < song.ticks then
+        (((p.chunk song p.remaining.val).2.advance song h).skip song (i-p.remaining.val)).first song mixer z
+      else z := by
+  have empty : (p.chunk song p.remaining.val).2.remaining.val = 0 := Nat.sub_self _
+  rcases Nat.eq_or_lt_of_le past with eq | lt
+  · subst i
+    rw [skip_within p song (Nat.le_refl _), first, ite_eq_right (by omega), Nat.sub_self]
+    split <;> rename_i h
+    · erw [dite_eq_left h, skip_within _ _ (Nat.zero_le _), chunk_zero]
+    · erw [dite_eq_right h]
+  · rw [skip_past p song lt, resume]
+    split <;> rename_i h
+    · erw [dite_eq_left h]
+    · erw [dite_eq_right h, first, ite_eq_right (by omega), dite_eq_right h]
+
+private theorem chunk_first (p : Tracker) (song : Song rows) (mixer : Mixer α) (z : Stereo)
+    (i : Fin n) (fits : n ≤ p.remaining.val)
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
+    mixer.combine ((p.chunk song n).1.map (·.render mixer)) i =
+      (p.skip song i.val).first song mixer z := by
+  erw [skip_within _ _ (by omega), first, ite_eq_left (show 0 < p.remaining.val - i.val by omega)]
+  apply mixer.pointwise
+  intro v
+  have map_get {β γ : Type} {k} (xs : Vector β k) (f : β → γ) (j : Fin k) :
+      (xs.map f).get j = f (xs.get j) := Vector.getElem_map _ j.isLt
+  simp only [chunk, map_get, chunk_start p song valid (Nat.le_trans (Nat.le_of_lt i.isLt) fits)]
+  exact Voice.span_get _ _ _ i
+
+/-- An observer writes only the requested interval. Each pair written is
+    the one obtained by skipping directly to that source position. -/
+private theorem walk_get (p : Tracker) (song : Song rows) (mixer : Mixer α)
+    (out : Vector Stereo total) (fits : n ≤ total) (j : Fin total)
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
+    (p.walk song n out (put mixer) fits).1[j.val] =
+      if j.val < total-n then out[j.val]
+      else (p.skip song (j.val-(total-n))).first song mixer out[j.val] := by
+  let k := min n p.remaining.val
+  let part := p.chunk song k
+  let written := put mixer (total := total) (total-n) (by unfold k; omega) part.1 out
+  have slot : written[j.val] =
+      if total-n ≤ j.val ∧ j.val < total-n+k then
+        (p.skip song (j.val-(total-n))).first song mixer out[j.val]
+      else out[j.val] := by
+    unfold written put
+    rw [get_write _ _ _ _ j]
+    split
+    · exact chunk_first p song mixer _ (n := k) ⟨_,by omega⟩ (Nat.min_le_right ..) valid
+    · rfl
+  rw [walk]
+  dsimp only
+  split
+  · rename_i h
+    have size : k = p.remaining.val := Nat.min_eq_right (Nat.le_of_lt h.1)
+    rw [walk_get _ song mixer written _ j (by simp only [advance, Instant.since]; omega)]
+    rw [slot]
+    split
+    · split <;> split <;> first | rfl | omega
+    · rename_i past
+      rw [ite_eq_right (by omega), ite_eq_right (by omega)]
+      rw [first_past p song mixer _ (by omega), dite_eq_left h.2]
+      erw [Nat.min_eq_right (Nat.le_of_lt h.1), show j.val - (total - (n-p.remaining.val)) =
+        j.val - (total-n) - p.remaining.val by omega]
+  · rename_i done
+    change written[j.val] = _
+    rw [slot]
+    split <;> split
+    · omega
+    · rfl
+    · rfl
+    · have past : p.remaining.val ≤ j.val - (total-n) := by omega
+      rw [first_past _ _ _ _ past, dite_eq_right (by omega)]
+termination_by song.ticks - p.beat.val
+decreasing_by simp only [advance, Instant.next, chunk]; omega
 
 private def initial (song : Song rows) : Tracker :=
   { remaining := (song.sourceBoundary 0).since 0 }
@@ -444,6 +603,48 @@ private theorem mix_skip (song : Song rows) (mixer : Mixer α) (a : Nat) (b : Du
       (initial song).skip song (a + b.val) := by
   rw [← skip_add _ _ a b.val (by simp [initial, Instant.since])]
   exact walk_state
+
+private theorem skip_valid (p : Tracker) (song : Song rows) (i : Nat)
+    (valid : p.remaining.val ≤ (song.sourceBoundary p.beat).val) :
+    (p.skip song i).remaining.val ≤ (song.sourceBoundary (p.skip song i).beat).val := by
+  by_cases fits : i ≤ p.remaining.val
+  · rw [skip_within _ _ fits]
+    simp only [chunk]
+    omega
+  · rw [skip_past _ _ (by omega), resume]
+    split
+    · exact skip_valid _ song _ (by simp only [advance, Instant.since]; omega)
+    · simp [chunk]
+termination_by song.ticks - p.beat.val
+decreasing_by
+  have more : p.beat.val < song.ticks := by assumption
+  simp only [advance, Instant.next, chunk]
+  omega
+
+private def pairAt (song : Song rows) (mixer : Mixer α) (i : Nat) : Stereo :=
+  ((initial song).skip song i).first song mixer ⟨0,0⟩
+
+private theorem mix_get (song : Song rows) (mixer : Mixer α) (start : Nat)
+    (count : Duration .source) (i : Nat) (hi : i < count.val) :
+    (((initial song).skip song start).mix song mixer count).1[i] =
+      pairAt song mixer (start+i) := by
+  have valid : (initial song).remaining.val ≤ (song.sourceBoundary (initial song).beat).val :=
+    by simp [initial, Instant.since]
+  rw [mix, walk_get _ song mixer _ _ ⟨i,hi⟩ (skip_valid _ _ _ valid)]
+  simp only [Nat.sub_self, Nat.not_lt_zero, ↓reduceIte, Nat.sub_zero, Vector.getElem_replicate,
+    skip_add _ _ _ _ valid, pairAt]
+
+/-- Reading into the two-pair preview agrees with an uninterrupted mix.
+    The preview itself does not move the cursor handed to the next block. -/
+private theorem preview_get (song : Song rows) (mixer : Mixer α) (start : Nat)
+    (count : Duration .source) (i : Nat) (hi : i < count.val + 2) :
+    let mixed := ((initial song).skip song start).mix song mixer count
+    (mixed.1 ++ (mixed.2.mix song mixer 2).1)[i] = pairAt song mixer (start+i) := by
+  dsimp only
+  rw [Vector.getElem_append]
+  split
+  · exact mix_get _ _ _ _ _ _
+  · rw [mix_skip, mix_get, Nat.add_assoc, Nat.add_sub_of_le (by omega)]
 
 end Tracker
 
@@ -487,6 +688,49 @@ theorem stream_add (song : Song rows) (start : Instant .output) (a b : Duration 
     ((seek song start).stream song (a+b) gain).2 =
       (((seek song start).stream song a gain).2.stream song b gain).2 := by
   simp only [stream_seek, Instant.add_assoc]
+
+/-- The stereo pair at an absolute output position, including the fractional
+    DMA interpolation phase when the tracker runs on the source clock. -/
+def sampleAt (song : Song rows) (t : Instant .output) (gain : Fade) : Stereo :=
+  match song.timing with
+  | .continuous => Tracker.pairAt song (Mixer.continuous gain) t.val
+  | .dma _ =>
+    let (pos,phase) := DMA.position t
+    let pair := Tracker.pairAt song (Mixer.dma gain)
+    Mixer.interpolatePair (pair pos.val) (pair (pos.val+1)) phase
+
+theorem stream_get (song : Song rows) (start : Instant .output) (count : Duration .output)
+    (gain : Fade) (i : Fin count.val) :
+    ((seek song start).stream song count gain).1[i.val] =
+      sampleAt song (start + (⟨i.val⟩ : Duration .output)) gain := by
+  cases h : song.timing with
+  | continuous =>
+    simp only [stream, seek, sampleAt, h, Instant.val_add, Tracker.mix_get]
+  | dma =>
+    simp only [seek, h]
+    simp only [stream, sampleAt, h, DMA.position_add]
+    rw [Mixer.resample_get _ _ _ i]
+    rw [Tracker.preview_get, Tracker.preview_get]
+    simp only [Instant.val_add, Nat.add_assoc]
+
+/-- Splitting an output buffer preserves every stereo pair. Both parts
+    use the same gain, and the second starts from the actual streamed state. -/
+theorem stream_samples_add (song : Song rows) (start : Instant .output) (a b : Duration .output)
+    (gain : Fade) :
+    ((seek song start).stream song (a+b) gain).1 =
+      ((seek song start).stream song a gain).1 ++
+      (((seek song start).stream song a gain).2.stream song b gain).1 := by
+  rw [stream_seek]
+  apply Vector.ext
+  intro i hi
+  rw [stream_get _ _ _ _ ⟨i,hi⟩, Vector.getElem_append]
+  split <;> rename_i left
+  · rw [stream_get _ _ _ _ ⟨i,left⟩]
+  · have right : i-a.val < b.val := by rw [Duration.val_add] at hi; omega
+    rw [stream_get _ _ _ _ ⟨i-a.val,right⟩, Instant.add_assoc]
+    have offset : a + (⟨i-a.val⟩ : Duration .output) = ⟨i⟩ :=
+      Duration.ext (Nat.add_sub_of_le (Nat.le_of_not_gt left))
+    rw [offset]
 
 @[inline] def render (player : Player) (song : Song rowCount) (tick : Instant .video)
     (gain : Fade := .ofScaled 128) : Block tick.val × Player :=

@@ -1,8 +1,15 @@
 import ShowAssets
-import Second.Playback
+import Second.Audio.Score
 import Second.Show
 
-namespace Second.Soundtrack
+namespace Second
+
+/-- A soundtrack belongs to the edit whose cuts define its cues. -/
+structure Soundtrack (edit : Plan ticks) where
+  private mk ::
+  score : Audio.Score 0 ticks
+
+namespace Soundtrack
 
 open Audio Embedded
 
@@ -47,4 +54,14 @@ def full : Soundtrack Visuals.fullPlan :=
     |>.seq (last.finishAt endPair)
     |>.seq (.rest (finalTick+1) _)⟩
 
-end Second.Soundtrack
+private def shortFade {n : Nat} (t : Fin n) : Audio.Fade :=
+  .ofScaled (min 128 (n - 1 - t.val) : Nat)
+
+def short : Soundtrack Visuals.shortPlan :=
+  ⟨.cue 0 _ Embedded.song (gain := shortFade)⟩
+
+def hidden : Soundtrack (.part .ddstars 8000) :=
+  ⟨.cue 0 _ (Embedded.Hidden.song.onDMA {})⟩
+
+end Soundtrack
+end Second

@@ -41,8 +41,8 @@ private def parse (opts : Options) : List String → Except String Options
 
 variable {edit : Plan n}
 
-private def select (timeline : Timeline edit) : Option String → Except String (Chapter edit)
-  | none => .ok timeline.all
+private def select (timeline : Timeline edit) : Option String → Except String (Chapter.Entry edit)
+  | none => .ok timeline.all.pack
   | some name => match timeline.find? name with
     | some chapter => .ok chapter
     | none => .error s!"unknown part '{name}', see --list"
@@ -50,10 +50,10 @@ private def select (timeline : Timeline edit) : Option String → Except String 
 private def run (demo : Show edit) (opts : Options) : IO Unit := do
   let timeline := demo.timeline
   if opts.list then
-    for part in timeline.chapters do
+    for ⟨_,_,part⟩ in timeline.chapters do
       IO.println s!"{part.name}\t{part.ticks} ticks\tstarts at {part.first}"
     return
-  let part ← IO.ofExcept (select timeline opts.part)
+  let ⟨_,_,part⟩ ← IO.ofExcept (select timeline opts.part)
   let chapter := part.take (opts.ticks.getD part.ticks)
   let program := demo.play chapter
   if opts.check then

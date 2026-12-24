@@ -30,6 +30,12 @@ def start (s : Scene n) : s.State 0 := s.stateAt 0
 def frameAt (s : Scene n) (t : Fin n) : Frame :=
   (s.step t (s.stateAt t.castSucc)).1
 
+/-- The same picture with the tick required by the presentation program. -/
+def timedAt (s : Scene n) (t : Fin n) : TimedFrame t.val := ⟨s.frameAt t⟩
+
+@[simp] theorem timedAt_image (s : Scene n) (t : Fin n) :
+    (s.timedAt t).image = s.frameAt t := rfl
+
 /-- Only states reached at the requested boundary can enter playback.
     The equality is erased, so streaming keeps just the current state. -/
 def Cursor (s : Scene n) (t : Fin (n+1)) := {state : s.State t // state = s.stateAt t}
@@ -50,7 +56,7 @@ theorem Cursor.eq_seek {s : Scene n} {t : Fin (n+1)} (cursor : s.Cursor t) :
 /-- Every streamed picture agrees with direct access, as does the cursor
     at the next boundary, including the boundary after the last picture. -/
 theorem Cursor.render_eq_seek {s : Scene n} (t : Fin n) (cursor : s.Cursor t.castSucc) :
-    cursor.render t = (⟨s.frameAt t⟩, s.seek t.succ) :=
+    cursor.render t = (s.timedAt t, s.seek t.succ) :=
   Prod.ext (congrArg (fun state => (s.sample t state).1) cursor.property)
     (cursor.render t).2.eq_seek
 
@@ -241,6 +247,44 @@ def seq (a : Scene n) (b : Scene m) : Scene (n+m) where
     · have past : ¬ t.val + 1 < n := by omega
       simp only [Fin.val_castSucc, Fin.val_succ, h, past, ↓reduceDIte]
       erw [b.step_state ⟨t.val-n,by omega⟩, transport_state]
+
+@[simp] theorem draw_frameAt (render : Fin n → Frame) (t : Fin n) :
+    (draw render).frameAt t = render t := rfl
+
+@[simp] theorem hold_frameAt (frame : Frame) (t : Fin n) :
+    (hold n frame).frameAt t = frame := rfl
+
+@[simp] theorem map_frameAt (s : Scene n) (f : Fin n → Frame → Frame) (t : Fin n) :
+    (s.map f).frameAt t = f t (s.frameAt t) := rfl
+
+@[simp] theorem take_frameAt (s : Scene n) (k : Nat) (fits : k ≤ n) (t : Fin k) :
+    (s.take k fits).frameAt t = s.frameAt (t.castLE fits) := rfl
+
+/-- Each picture lasts `every` ticks. The extra tail holds the last one. -/
+@[simp] theorem cadence_frameAt (s : Scene n) (every tail : Nat) (positive : 0 < every)
+    (nonempty : 0 < n) (t : Fin (n*every + tail)) :
+    (s.cadence every tail positive nonempty).frameAt t =
+      s.frameAt ⟨min (n-1) (t.val/every), by omega⟩ := by
+  simp only [frameAt, cadence, Fin.val_castSucc]
+  split <;> rfl
+
+/-- Before the cut, the local tick is unchanged, even on the last
+    refresh where the state already hands off to the next scene. -/
+@[simp] theorem seq_frameAt_left (a : Scene n) (b : Scene m) (t : Fin n) :
+    (a.seq b).frameAt (t.castAdd m) = a.frameAt t := by
+  simp only [frameAt, seq, Fin.val_castSucc, Fin.val_castAdd, dite_eq_left t.isLt]
+  split <;> rfl
+
+/-- The first tick after the cut is tick zero of the incoming scene. -/
+@[simp] theorem seq_frameAt_right (a : Scene n) (b : Scene m) (t : Fin m) :
+    (a.seq b).frameAt (t.natAdd n) = b.frameAt t := by
+  have past : ¬ n + t.val < n := by omega
+  simp only [frameAt, seq, Fin.val_castSucc, Fin.val_natAdd, dite_eq_right past]
+  exact congrArg b.frameAt (Fin.ext (Nat.add_sub_cancel_left n t.val))
+
+theorem seq_frameAt (a : Scene n) (b : Scene m) (t : Fin (n+m)) :
+    (a.seq b).frameAt t = Fin.addCases (motive := fun _ => Frame) a.frameAt b.frameAt t := by
+  cases t using Fin.addCases <;> simp
 
 /-- Assemble a sequence of unequal lengths. Each part receives its own
     local clock and only the active part owns playback state. -/

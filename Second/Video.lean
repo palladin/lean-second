@@ -36,6 +36,14 @@ private def expand (v : Fin 64) : UInt8 := ((v.val * 255 + 31) / 63).toUInt8
 
 def bytes (c : Color) : UInt8 × UInt8 × UInt8 := (expand c.r, expand c.g, expand c.b)
 
+/-- Six-bit VGA channels are rounded to the nearest eight-bit value without wrapping. -/
+theorem bytes_channels (c : Color) :
+    (c.bytes.1.toNat, c.bytes.2.1.toNat, c.bytes.2.2.toNat) =
+      ((c.r.val*255+31)/63, (c.g.val*255+31)/63, (c.b.val*255+31)/63) := by
+  have channel (x : Fin 64) : ((x.val * 255 + 31) / 63).toUInt8.toNat = (x.val * 255 + 31) / 63 := by
+    exact Nat.mod_eq_of_lt (show (x.val * 255 + 31) / 63 < 256 by omega)
+  exact Prod.ext (channel c.r) (Prod.ext (channel c.g) (channel c.b))
+
 end Color
 
 abbrev Palette := Vector Color 256
@@ -118,6 +126,41 @@ def Frame.rgb (frame : Frame) : Bytes (frame.width * frame.height * 3) :=
       exact eq ▸ buf
   termination_by frame.width * frame.height - i
   loop 0 (Nat.zero_le _) ⟨ByteArray.emptyWithCapacity (size*3),rfl⟩
+
+-- A finished pixel stays in the buffer as the remaining triples are appended.
+private theorem Frame.rgb_loop_pixel (f : Frame) (table : Vector (UInt8 × UInt8 × UInt8) 256)
+    (j : Fin (f.width * f.height)) (i : Nat) (fits : i ≤ f.width * f.height) (buf : Bytes (i*3))
+    (seen : ∀ _ : j.val < i,
+      (buf.get ⟨j.val*3, by omega⟩, buf.get ⟨j.val*3+1, by omega⟩,
+       buf.get ⟨j.val*3+2, by omega⟩) = table.get (f.pixels.get j).toFin) :
+    let out := rgb.loop f table i fits buf
+    (out.get ⟨j.val*3, by omega⟩, out.get ⟨j.val*3+1, by omega⟩, out.get ⟨j.val*3+2, by omega⟩) =
+      table.get (f.pixels.get j).toFin := by
+  induction i, fits, buf using rgb.loop.induct f table with
+  | case1 i fits buf _ more r g b color ih =>
+    rw [rgb.loop, dite_eq_left more, color]
+    apply ih
+    intro lt
+    have size : buf.data.data.size = i*3 := buf.size_eq
+    simp only [Bytes.get, ByteArray.getElem_eq_getElem_data, ByteArray.data_push]
+    by_cases earlier : j.val < i
+    · simp (disch := omega) only [Array.getElem_push, Array.size_push, dite_eq_left]
+      exact seen earlier
+    · have eq : j.val = i := by omega
+      subst i
+      simp (disch := omega) only [Array.getElem_push, Array.size_push, dite_eq_left, dite_eq_right]
+      exact color.symm
+  | case2 _ fits buf done =>
+    rw [rgb.loop, dite_eq_right done]
+    exact seen j.isLt
+
+/-- RGB24 stores the expanded palette entry of each pixel in red, green, blue order. -/
+theorem Frame.rgb_pixel (f : Frame) (i : Fin (f.width * f.height)) :
+    (f.rgb.get ⟨i.val*3, by omega⟩, f.rgb.get ⟨i.val*3+1, by omega⟩,
+      f.rgb.get ⟨i.val*3+2, by omega⟩) = (f.palette.get (f.pixels.get i).toFin).bytes := by
+  unfold rgb
+  refine (rgb_loop_pixel f _ i 0 _ _ (by omega)).trans ?_
+  exact Vector.getElem_map Color.bytes _
 
 def Color.dac (n : Nat) : Fin 64 := ⟨min n 63, by omega⟩
 

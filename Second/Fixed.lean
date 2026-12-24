@@ -73,7 +73,10 @@ def ofSteps (steps : Int) : Angle := ⟨steps⟩
 
 def phase (a : Angle) : Fin 1024 := Fin.ofNat 1024 (a.raw % 1024).toNat
 
-instance [Add α] : Add (Fixed u f α) := ⟨fun x y => ⟨x.raw + y.raw⟩⟩
+-- Unbounded carriers are closed under addition. For a finite carrier,
+-- `addExact` requires evidence that the sum is representable.
+instance : Add (Fixed u f Int) := ⟨fun x y => ⟨x.raw + y.raw⟩⟩
+instance : Add (Fixed u f Nat) := ⟨fun x y => ⟨x.raw + y.raw⟩⟩
 instance [Sub α] : Sub (Fixed u f α) := ⟨fun x y => ⟨x.raw - y.raw⟩⟩
 instance [Neg α] : Neg (Fixed u f α) := ⟨fun x => ⟨-x.raw⟩⟩
 instance [Mod α] : Mod (Fixed u f α) := ⟨fun x y => ⟨x.raw % y.raw⟩⟩
@@ -240,6 +243,49 @@ theorem cursorAfter_add (x step : Playhead) (loopAt : Option (Fin length)) (a b 
           simp only [Nat.add_succ, cursorAfter_loop _ step start _ moving, Nat.add_mul,
             Nat.succ_mul, Nat.add_assoc, loopPosition_add]
   · simp [cursorAfter, afterLast, positions, moving]
+
+/-- Reading pair `i` of a bounded path is equivalent to advancing to
+    that pair and reading once. Both paths use the fallback after the end. -/
+theorem positions_read (x step : Playhead) (loopAt : Option (Fin length)) (n i : Nat)
+    (read : {p : Playhead // (p.down 0).whole < length} → α) (silent : α) :
+    let path := x.positions step loopAt n
+    let next := (x.cursorAfter step loopAt (min i n)).positions step loopAt (min 1 (n-i))
+    (if h : i < path.1.val then read (path.2 ⟨i,h⟩) else silent) =
+      if h : 0 < next.1.val then read (next.2 ⟨0,h⟩) else silent := by
+  by_cases moving : 0 < step.raw
+  · dsimp only
+    rw [positions, dite_eq_left moving, positions, dite_eq_left moving]
+    cases loopAt with
+    | none =>
+      simp only [cursorAfter_oneShot _ step _ _ moving]
+      split <;> split <;> rename_i left right
+      all_goals
+        simp only [Nat.sub_add_eq, Nat.mul_comm (min (min i n) ..), Nat.sub_mul_div] at right
+      · apply congrArg read
+        apply Subtype.ext
+        apply eq_of_raw
+        simp only [Nat.zero_mul, Nat.add_zero]
+        congr 2
+        omega
+      · omega
+      · omega
+      · rfl
+    | some start =>
+      simp only [Fin.val_last, Nat.zero_mul, Nat.add_zero]
+      split <;> split
+      · rename_i h _
+        rw [Nat.min_eq_left (Nat.le_of_lt h)]
+        apply congrArg read
+        apply Subtype.ext
+        cases i with
+        | zero => simp [cursorAfter_zero]
+        | succ i =>
+          simp only [cursorAfter_loop _ step start _ moving, Nat.succ_mul, ← Nat.add_assoc,
+            loopPosition_add]
+      · omega
+      · omega
+      · rfl
+  · simp [positions, moving]
 
 end Fixed
 

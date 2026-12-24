@@ -76,6 +76,43 @@ def seq (x : Score a b) (y : Score b c) : Score a c where
       · simp [h, cut, show t+1 < b by omega, x.step_seek]
     · simp [h, show ¬ t+1 < b by omega, y.step_seek]
 
+/-- The stereo block heard at an absolute video tick in this score. -/
+def blockAt (score : Score a b) (t : Nat) (within : a ≤ t ∧ t < b) : Block t :=
+  (score.step t within.1 within.2 (score.start t)).1
+
+@[simp] theorem rest_blockAt (ordered : a ≤ b) (t : Nat) (within : a ≤ t ∧ t < b) :
+    (rest a b ordered).blockAt t within = ⟨.replicate _ ⟨0,0⟩⟩ := rfl
+
+theorem cue_blockAt (song : Song rows) (offset : Instant .output) (gain : Fin b → Fade)
+    (ordered : a ≤ b) (covers : (offset + samplesBetween ⟨a⟩ ⟨b⟩).val ≤ song.endTime.val)
+    (t : Nat) (within : a ≤ t ∧ t < b) :
+    (cue a b song offset gain ordered covers).blockAt t within =
+      ((Player.seek song (offset + samplesBetween ⟨a⟩ ⟨t⟩)).render song ⟨t⟩ (gain ⟨t,within.2⟩)).1 :=
+  rfl
+
+/-- A partial last tick keeps exactly the first `played` stereo pairs.
+    All preceding blocks agree sample for sample. -/
+theorem finish_sample (s : Score a (last+1)) (played : Fin ((samplesIn ⟨last⟩).val+1))
+    (t : Nat) (within : a ≤ t ∧ t < last+1) (i : Fin (samplesIn ⟨t⟩).val) :
+    ((s.finish played).blockAt t within).values[i] =
+      if t = last ∧ played.val ≤ i.val then ⟨0,0⟩ else (s.blockAt t within).values[i] := by
+  by_cases h : t = last
+  · subst t
+    simp [blockAt, finish, ← Nat.not_lt]
+  · simp [blockAt, finish, h]
+
+/-- The outgoing cue supplies the entire block immediately before a cut. -/
+theorem seq_blockAt_left (x : Score a b) (y : Score b c) (t : Nat) (within : a ≤ t ∧ t < b) :
+    (x.seq y).blockAt t ⟨within.1, Nat.lt_of_lt_of_le within.2 y.ordered⟩ =
+      x.blockAt t within := by
+  simp [blockAt, seq, within.2]
+
+/-- At the cut the incoming cue supplies its first block on the global clock. -/
+theorem seq_blockAt_right (x : Score a b) (y : Score b c) (t : Nat) (within : b ≤ t ∧ t < c) :
+    (x.seq y).blockAt t ⟨Nat.le_trans x.ordered within.1, within.2⟩ =
+      y.blockAt t within := by
+  simp [blockAt, seq, Nat.not_lt.mpr within.1]
+
 structure Cursor (score : Score a b) (tick : Nat) where
   private mk ::
   private player : Player
@@ -104,6 +141,12 @@ theorem Cursor.eq_seek {score : Score a b} (cursor : Cursor score t) :
 theorem Cursor.render_eq_seek {score : Score a b} (cursor : Cursor score t) (more : t < b) :
     cursor.render more = (score.seek t cursor.within).render more :=
   congrArg (fun c => c.render more) cursor.eq_seek
+
+theorem Cursor.render_blockAt {score : Score a b} (cursor : Cursor score t) (more : t < b) :
+    cursor.render more =
+      (score.blockAt t ⟨cursor.within.1, more⟩,
+       score.seek (t+1) ⟨Nat.le_succ_of_le cursor.within.1, more⟩) :=
+  Prod.ext (by rw [cursor.render_eq_seek]; rfl) (cursor.render more).2.eq_seek
 
 end Score
 end Second.Audio

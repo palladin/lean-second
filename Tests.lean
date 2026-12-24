@@ -30,11 +30,19 @@ private def uncertain : BoundedFixed .world 4 (-32769) 32768 := .ofScaled 0
 #guard_msgs (drop info) in
 #check_failure (Binary.encode 128 : Int8)
 #guard_msgs (drop info) in
-#check_failure position + (.literal 256 : Shade)
+#check_failure (fun (x : Fixed .pixel 16) (y : Fixed .shade 16) => x + y)
 #guard_msgs (drop info) in
-#check_failure position + (.literal 256 : Fixed .pixel 8 Int64)
+#check_failure (fun (x : Fixed .pixel 16) (y : Fixed .pixel 8) => x + y)
 #guard_msgs (drop info) in
-#check_failure position + (.literal 65536 : Fixed .pixel 16 Int32)
+#check_failure (fun (x : Fixed .pixel 16) (y : Fixed .pixel 16 Nat) => x + y)
+#guard_msgs (drop info) in
+#check_failure (.literal (2^63-1) : Pixel) + (.literal 1 : Pixel)
+#guard_msgs (drop info) in
+#check_failure (.literal (2^63-1) : Pixel).addExact (.literal 1)
+#guard_msgs (drop info) in
+#check_failure (fun (x : MachineFixed .pixel 8 0) => x + x)
+#guard_msgs (drop info) in
+#check_failure (fun (x : Tunnel.Coordinate) => x + x)
 #guard_msgs (drop info) in
 #check_failure position.down 17
 #guard_msgs (drop info) in
@@ -119,9 +127,13 @@ private def arithmetic : IO Unit := do
   expect ((negative.down 0).whole == -2 && negative.trunc.whole == -1) "signed rounding"
   expect (negative.split == (-2, 1)) "negative decomposition"
   let big : Fixed .pixel 0 := .literal 127
-  let byte : MachineFixed .pixel 8 0 := .literal 127
-  expect ((big + .literal 1).whole == 128 && (byte + .literal 1).whole.toInt == -128)
-    "carrier semantics"
+  let count : Fixed .sample 0 Nat := .literal (2^64-1)
+  let byte : MachineFixed .pixel 8 0 := .literal 126
+  let almost : Fixed .pixel 0 Int64 := .literal (2^63-2)
+  expect ((big + .literal 1).whole == 128 && (count + .literal 1).whole == 2^64)
+    "unbounded fixed-point sums"
+  expect ((byte.addExact (.literal 1)).whole.toInt == 127 &&
+    (almost.addExact (.literal 1)).whole == Int64.maxValue) "exact sums at carrier limits"
   let signed : MachineFixed .world 8 1 := .literal (-3)
   expect ((signed.down 0).whole.toInt == -2) "signed BitVec shift"
   let edge : Edge := ⟨7, position, .literal 32768, .literal 256, .literal 64⟩
@@ -450,6 +462,15 @@ example (s : Scene n) (t : Fin n) (cursor : s.Cursor t.castSucc) :
   rw [Scene.Cursor.render_eq_seek]
   exact ⟨rfl, rfl⟩
 
+-- At the cut both streams deliver the incoming content, even after an empty prefix.
+example (a : Scene n) (b : Scene (m+1)) :
+    (a.seq b).frameAt ⟨n, by omega⟩ = b.frameAt 0 := by
+  simpa only [Fin.natAdd, Fin.val_zero, Nat.add_zero] using a.seq_frameAt_right b 0
+
+example (a : Audio.Score x cut) (b : Audio.Score cut stop) (more : cut < stop) :
+    (a.seq b).blockAt cut ⟨a.ordered, more⟩ = b.blockAt cut ⟨Nat.le_refl _, more⟩ :=
+  a.seq_blockAt_right b cut ⟨Nat.le_refl _, more⟩
+
 -- Only completed pages can be presented, and only latched pages can be read.
 #guard_msgs (drop info) in
 #check_failure (fun (b : Display.Bank 8) => b.commit (b.begin 0))
@@ -470,7 +491,9 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (f : Geometry.Face 15) => (f : Geometry.Face 14))
 #guard_msgs (drop info) in
-#check_failure (Chapter.excerpt 7 4 : Chapter (.part .alku 10))
+#check_failure (Chapter.excerpt 7 4 : Chapter (.part .alku 10) 7 11)
+#guard_msgs (drop info) in
+#check_failure (Chapter.excerpt (edit := .part .alku 10) 7 3 : Chapter (.part .alku 10) 7 9)
 #guard_msgs (drop info) in
 #check_failure (fun (a : Partition (.part .alku 10) 0 4) (b : Partition (.part .alku 10) 5 10) => a.seq b)
 #guard_msgs (drop info) in
@@ -480,9 +503,13 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (p : Program Unit 1 4) (q : Program Unit 3 7) => p.bind fun _ => q)
 #guard_msgs (drop info) in
-#check_failure (fun (s : Show (.part .alku 100)) (c : Chapter (.part .alku 101)) => s.play c)
+#check_failure (fun (s : Show (.part .alku 100)) (c : Chapter (.part .alku 101) 0 101) => s.play c)
 #guard_msgs (drop info) in
-#check_failure (fun (t : Timeline (.part .alku 32000)) => Show.mk t ⟨.cue 0 32000 Embedded.song⟩)
+#check_failure Audio.Score.cue 0 32000 Embedded.song
+#guard_msgs (drop info) in
+#check_failure Show.mk visuals.timeline ⟨Audio.Score.rest 0 69005⟩
+#guard_msgs (drop info) in
+#check_failure { Soundtrack.full with score := Audio.Score.rest 0 69005 }
 #guard_msgs (drop info) in
 #check_failure (fun (m : Bytes 8001) => AssetCompiler.Tables.maps AssetCompiler.Source.rings m)
 #guard_msgs (drop info) in
@@ -507,7 +534,7 @@ example : samplesIn 1 = samplesIn 2 := by decide
 #guard_msgs (drop info) in
 #check_failure (fun (t : Timeline (.part .alku 69005)) => Show.mk t Soundtrack.full)
 #guard_msgs (drop info) in
-#check_failure (fun (s : Show (.part .pam 10)) (c : Chapter (.part .alku 10)) => s.play c)
+#check_failure (fun (s : Show (.part .pam 10)) (c : Chapter (.part .alku 10) 0 10) => s.play c)
 #guard_msgs (drop info) in
 #check_failure (fun (s : Scene 2) => (Timeline.part .pam s).seq (.part .pam s))
 #guard_msgs (drop info) in
@@ -710,8 +737,16 @@ private def dense := Song.ofRows
     some 0, 64, ⟨8363, by decide⟩, by decide⟩⟩}]
   ⟨3000,by decide⟩ ⟨240000,by decide⟩ 3000 (by native_decide)
 
--- The endpoint is proved by Player.stream_seek. Also check the PCM on
--- both sides of a split, including the DMA interpolator's lookahead.
+-- A split preserves both outputs of the player, including the state at the end.
+example (song : Song rows) (start : Instant .output) (a b : Duration .output) (gain : Fade) :
+    let p := Player.seek song start
+    let (left,next) := p.stream song a gain
+    let (right,stop) := next.stream song b gain
+    p.stream song (a+b) gain = (left ++ right, stop) :=
+  Prod.ext (Player.stream_samples_add song start a b gain) (Player.stream_add song start a b gain)
+
+-- Exercise the compiled implementation of Player.stream_samples_add,
+-- including the DMA interpolator's lookahead.
 private def splitStream (song : Song rows) (a b : Duration .output) : IO Unit := do
   let start := Player.seek song 1
   let (left, next) := start.stream song a
@@ -981,6 +1016,9 @@ private def dotScanout : IO Unit := do
           pages.visible.pixels[16000] == 14 && pages.memory.latched.visible.pixels[15999] == 13)
     "a late write misses the current row and persists into the next refresh"
   let origin : Tunnel.Point := (.ofWhole 0,.ofWhole 0)
+  let shifted := Tunnel.project (.ofWhole 1,.ofWhole 2) (.ofWhole 65535,.ofWhole 65535)
+  expect (match shifted with | .plot dst => dst.val == 320 | _ => false)
+    "tunnel displacement wraps before clipping"
   let outside := Tunnel.project (.ofWhole 390,.ofWhole 30) origin
   let above := Tunnel.project (.ofWhole 3,.ofWhole 65535) origin
   let corner := Tunnel.project (.ofWhole 319,.ofWhole 199) origin
@@ -1097,8 +1135,8 @@ private def scanConversion : IO Unit := do
 private def prologue : IO Unit := do
   let s := Second.visuals
   let first := demo.timeline.chapters.take 5
-  expect (first.map Chapter.first == [0,5539,7094,7473,7648] &&
-          first.map Chapter.ticks == [5539,1555,379,175,3074]) "opening cues"
+  expect (first.map (·.first) == [0,5539,7094,7473,7648] &&
+          first.map (·.chapter.ticks) == [5539,1555,379,175,3074]) "opening cues"
   let frame := s.arrival.landscape.frameAt
   let title := frame 1300
   expect (title.height == 400 && title.rgb.toArray.any (· > 220) &&
@@ -1211,18 +1249,19 @@ private def projectionTiming : IO Unit := do
 
 variable {edit : Plan n}
 
-private def splice (s : Show edit) (c : Chapter edit) (cut : Nat) : IO Unit := do
+private def splice (s : Show edit) (c : Chapter edit a b) (cut : Nat) : IO Unit := do
   let part := c.take (cut+45)
   let start := s.play (part.take cut)
   let rest := s.play (part.drop cut)
-  let joined := Headless.run true (start.bind fun _ => rest)
+  let program : Program Unit a part.stop := start.bind fun _ => rest
+  let joined := Headless.run true program
   let continuous := Headless.run true (s.play part)
   expect (joined.pcm.data == continuous.pcm.data) s!"audio splice in {c.name}"
   expect (joined.last?.map (·.rgb.data) == continuous.last?.map (·.rgb.data)) s!"video splice in {c.name}"
 
 -- The last and first ticks of adjacent chapters cover both sides of each cut.
 private def checkpoints (timeline : Timeline edit) : List (Fin n) :=
-  timeline.chapters.flatMap fun c =>
+  timeline.chapters.flatMap fun ⟨_,_,c⟩ =>
     if h : 0 < c.ticks then
       [c.global ⟨0,h⟩, c.global ⟨c.ticks/2,by omega⟩, c.global ⟨c.ticks-1,by omega⟩].eraseDups
     else []
@@ -1255,11 +1294,22 @@ private def fingerprint : Interpreter Id (fun _ => OutputHash) where
     let video := mixHash (hash (frame.width, frame.height)) (hash frame.rgb.data)
     ⟨mixHash prior.video video, mixHash prior.audio (hash block.pcm.data)⟩
 
+-- Collecting the fingerprint and recording chapter by chapter gives both
+-- observers the same result as separate uninterrupted runs.
+example [Monad m] [LawfulMonad m] {edit : Plan n} (s : Show edit) :
+    (s.perform s.timeline.partition).run
+        ((fingerprint.product (Headless.collect (first := 0) true)).lift (m := m))
+        (⟨0,0⟩, Headless.start true 0) =
+      let full := s.play s.timeline.all
+      pure ((), (full.run fingerprint ⟨0,0⟩).2, Headless.run true full) := by
+  rw [Show.perform_all, Program.run_lift, Program.run_product]
+  rfl
+
 private def playback (s : Show edit) (names : List String) (peak : Nat) (expected : OutputHash) :
     IO Unit := do
   let timeline := s.timeline
   let all := timeline.all
-  expect (timeline.chapters.map Chapter.name == names) "chapter order"
+  expect (timeline.chapters.map (·.chapter.name) == names) "chapter order"
   expect (timeline.find? "missing").isNone "unknown chapter"
   let checks := checkpoints timeline
   let review := fingerprint.lift.product <|
@@ -1275,7 +1325,7 @@ private def playback (s : Show edit) (names : List String) (peak : Nat) (expecte
   let full := report.pcm
   expect (full.data.size == 4 * report.samples.val) "stereo byte count"
   let mut cursor := 0
-  for c in timeline.chapters do
+  for ⟨_,_,c⟩ in timeline.chapters do
     expect (cursor == c.first) s!"gap before {c.name}"
     let excerpt := Headless.run true (s.play c)
     let begin := (sampleAt ⟨c.first⟩).val
@@ -1331,9 +1381,9 @@ private def reprise : IO Unit := do
 
 private def lineup : IO Unit := do
   let parts := demo.timeline.chapters
-  expect (parts.map Chapter.first == [0,5539,7094,7473,7648,10722,11783,15789,16229,18253,
+  expect (parts.map (·.first) == [0,5539,7094,7473,7648,10722,11783,15789,16229,18253,
     21438,26156,28728,30802,32862,33647,37559,38189,45955]) "reference cue points"
-  expect (parts.map Chapter.ticks == [5539,1555,379,175,3074,1061,4006,440,2024,3185,
+  expect (parts.map (·.chapter.ticks) == [5539,1555,379,175,3074,1061,4006,440,2024,3185,
     4718,2572,2074,2060,785,3912,630,7766,23050]) "reference lengths"
   expect (City.flight.models.size == 42 && City.flight.instances.size == 57 &&
           City.flight.motion.size == 1801) "city data"
@@ -1360,6 +1410,79 @@ private def lineup : IO Unit := do
   let stars := Headless.run false (hidden.play (hidden.timeline.all.take 1750))
   expect (stars.peak > 1000 && stars.last.pixels.toArray.any (· ≥ 5) &&
     stars.last.pixels.toArray.any (· == 3)) "starfield and text planes"
+
+-- A screen coordinate selects three consecutive bytes in row-major order.
+example (f : Frame) (x : Fin f.width) (y : Fin f.height) :
+    let i : Fin (f.width * f.height) := ⟨y.val * f.width + x.val, (Pixels.index x y).isLt⟩
+    let c := f.palette.get (f.pixels.atXY x y).toFin
+    let expand := fun v : Fin 64 => (v.val * 255 + 31) / 63
+    ((f.rgb.get ⟨i.val*3, by omega⟩).toNat, (f.rgb.get ⟨i.val*3+1, by omega⟩).toNat,
+      (f.rgb.get ⟨i.val*3+2, by omega⟩).toNat) = (expand c.r, expand c.g, expand c.b) := by
+  intro i c expand
+  exact (congrArg (fun t => (t.1.toNat, t.2.1.toNat, t.2.2.toNat)) (f.rgb_pixel (Pixels.index x y))).trans
+    c.bytes_channels
+
+private theorem unpack16 (x : Int16) :
+    (x.toUInt16.toUInt8.toNat + 256 * (x.toUInt16 >>> 8).toUInt8.toNat).toUInt16.toInt16 = x := by
+  have eq : x.toUInt16.toUInt8.toNat + 256 * (x.toUInt16 >>> 8).toUInt8.toNat = x.toUInt16.toNat := by
+    have := x.toUInt16.toNat_lt
+    rw [UInt16.toNat_toUInt8, UInt16.toNat_toUInt8, UInt16.toNat_shiftRight,
+      Nat.shiftRight_eq_div_pow, show (8 : UInt16).toNat % 16 = 8 by rfl]
+    omega
+  rw [eq]
+  simp
+
+-- Reconstruct the signed sample at any position in a rendered block
+-- using only the actual four little-endian bytes supplied to SDL.
+example (song : Audio.Song rows) (start : Instant .output) (tick : Nat)
+    (gain : Audio.Fade) (i : Fin (samplesIn ⟨tick⟩).val) :
+    let b : Block tick := ((Audio.Player.seek song start).render song ⟨tick⟩ gain).1
+    let word := fun (lo hi : UInt8) => (lo.toNat + 256 * hi.toNat).toUInt16.toInt16
+    let decode := fun bytes : UInt8 × UInt8 × UInt8 × UInt8 =>
+      Stereo.mk (word bytes.1 bytes.2.1) (word bytes.2.2.1 bytes.2.2.2)
+    decode (b.pcm.get ⟨i.val*4, by omega⟩, b.pcm.get ⟨i.val*4+1, by omega⟩,
+      b.pcm.get ⟨i.val*4+2, by omega⟩, b.pcm.get ⟨i.val*4+3, by omega⟩) =
+        Audio.Player.sampleAt song (start + (⟨i.val⟩ : Duration .output)) gain := by
+  intro b word decode
+  rw [b.pcm_sample i]
+  simp only [decode, word, unpack16]
+  exact Audio.Player.stream_get song start (samplesIn ⟨tick⟩) gain i
+
+-- Every named cue must show the expected scene for its entire duration,
+-- independently of the choice of artwork.
+example (s : Visuals) :
+    let editOf := fun {n} {p : Plan n} (_ : Show p) => p
+    let full := editOf demo
+    let short := editOf shortDemo
+    s.timeline.Shows (full.cue .alku).val s.arrival.landscape ∧
+    s.timeline.Shows (full.cue .u2a).val s.arrival.approach ∧
+    s.timeline.Shows (full.cue .pam).val s.impact ∧
+    s.timeline.Shows (full.cue .beglogo).val (Logo.title s.title) ∧
+    s.timeline.Shows (full.cue .glenz).val s.glenz ∧
+    s.timeline.Shows (full.cue .tunneli).val s.tunnel ∧
+    s.timeline.Shows (full.cue .techno).val s.techno ∧
+    s.timeline.Shows (full.cue .panicend).val s.panic ∧
+    s.timeline.Shows (full.cue .mntscrl).val Scroll.forest ∧
+    s.timeline.Shows (full.cue .lnszoom).val (Lens.scene s.portrait) ∧
+    s.timeline.Shows (full.cue .plzpart).val s.plasma ∧
+    s.timeline.Shows (full.cue .minvball).val (s.balls.take 2572) ∧
+    s.timeline.Shows (full.cue .rayscrl).val Scroll.water ∧
+    s.timeline.Shows (full.cue .sinfld).val Terrain.scene ∧
+    s.timeline.Shows (full.cue .jplogo).val s.finale.ice ∧
+    s.timeline.Shows (full.cue .u2e).val s.finale.city ∧
+    s.timeline.Shows (full.cue .endlogo).val s.finale.endLogo ∧
+    s.timeline.Shows (full.cue .cred).val Credits.credits ∧
+    s.timeline.Shows (full.cue .endscrl).val Credits.roll ∧
+    s.short.Shows (short.cue .beglogo).val ((Logo.reveal s.title 42 : Scene 534).fadeOut 48) ∧
+    s.short.Shows (short.cue .tunneli).val s.tunnel ∧
+    s.short.Shows (short.cue .lnszoom).val (Zoom.scene s.portrait) ∧
+    s.short.Shows (short.cue .minvball).val (s.balls.map fun t frame =>
+      if t.val < 32 then frame.tint (.blend .white (128 - 4*t.val)) else frame) ∧
+    s.short.Shows (short.cue .endlogo).val ((Logo.reveal s.finale.logo 47 : Scene 440).fadeOut 64) ∧
+    hidden.timeline.Shows ((editOf hidden).cue .ddstars).val Stars.scene := by
+  unfold Visuals.timeline Visuals.short
+  repeat' apply And.intro
+  all_goals repeat first | exact .whole | exact .right .whole | apply Timeline.Shows.left
 
 def main : IO Unit := do
   arithmetic

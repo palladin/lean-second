@@ -29,11 +29,8 @@ def visuals : Visuals where
 
 def demo := Show.mk visuals.timeline Soundtrack.full
 
-private def shortFade {n : Nat} (t : Fin n) : Audio.Fade :=
-  .ofScaled (min 128 (n - 1 - t.val) : Nat)
+def shortDemo := Show.mk visuals.short Soundtrack.short
 
-def shortDemo := Show.mk visuals.short ⟨.cue 0 _ Embedded.song (gain := shortFade)⟩
-
-def hidden := Show.mk (Timeline.part .ddstars Stars.scene) ⟨.cue 0 _ (Embedded.Hidden.song.onDMA {})⟩
+def hidden := Show.mk (Timeline.part .ddstars Stars.scene) Soundtrack.hidden
 
 end Second

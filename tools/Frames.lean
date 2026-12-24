@@ -80,13 +80,13 @@ def main (args : List String) : IO Unit := do
   if args == ["--stores", "rayscrl"] then return ← scrollStores out Scroll.lake Embedded.water
   if args == ["--stores", "lnszoom"] then return ← lensStores out
   let timeline := demo.timeline
-  let (selection,parts) ← match args with
-    | [] => pure (timeline.all, timeline.chapters)
+  let (⟨_,_,selection⟩,parts) ← match args with
+    | [] => pure (timeline.all.pack, timeline.chapters)
     | [name] => do
       let some chapter := timeline.find? name | throw (IO.userError s!"Unknown chapter {name}")
       pure (chapter, [chapter])
     | _ => throw (IO.userError "Expected at most one chapter name")
-  for part in parts do
+  for ⟨_,_,part⟩ in parts do
     out.putStr s!"{part.name} {part.first} {part.ticks}\n"
   out.putStr "\n"
   discard <| (demo.play selection).run (capture out) (.start selection.first)

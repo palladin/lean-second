@@ -58,6 +58,11 @@ def timeline (s : Visuals) :=
     |>.seq (.part .cred Credits.credits)
     |>.seq (.part .endscrl Credits.roll)
 
+/-- The full edit plays every tunnel frame, starting at its first tick. -/
+theorem tunnel_shown (s : Visuals) : s.timeline.Shows 10722 s.tunnel := by
+  unfold timeline
+  repeat first | exact .right .whole | apply Timeline.Shows.left
+
 /-- The original five-part cut fades the title directly into the tunnel. -/
 def short (s : Visuals) :=
   let opening : Scene 534 := Logo.reveal s.title 42
@@ -72,6 +77,13 @@ def short (s : Visuals) :=
 private def planOf {p : Plan n} (_ : Visuals → Timeline p) := p
 
 def fullPlan := planOf timeline
+def shortPlan := planOf short
+
+/-- Looking up any local tick by the chapter name gives that same picture. -/
+theorem tunnel_frameAt (s : Visuals) (t : Fin 1061) :
+    s.timeline.video.frameAt (fullPlan.cue .tunneli t.val
+      (fits := Nat.lt_of_lt_of_le t.isLt (by decide +kernel))) = s.tunnel.frameAt t :=
+  s.tunnel_shown.frameAt t
 
 end Visuals
 end Second

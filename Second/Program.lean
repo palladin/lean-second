@@ -72,5 +72,24 @@ theorem run_bind [Monad m] [LawfulMonad m] (p : Program α a b) (f : α → Prog
   | pure => simp [bind, run]
   | emit _ _ _ ih => simp [bind, run, ih, LawfulMonad.bind_assoc]
 
+/-- Pairing pure observers preserves the program result and both final states. -/
+theorem run_product (p : Program α a b) (left : Interpreter Id s) (right : Interpreter Id r)
+    (x : s a) (y : r a) :
+    p.run (left.product right) (x,y) =
+      ((p.run left x).1, (p.run left x).2, (p.run right y).2) := by
+  induction p with
+  | pure => rfl
+  | emit frame block _ ih => exact ih () (left.present x frame block) (right.present y frame block)
+
+/-- A lifted observer runs entirely inside `pure`. -/
+theorem run_lift [Monad m] [LawfulMonad m] (p : Program α a b) (out : Interpreter Id s)
+    (initial : s a) :
+    p.run (out.lift (m := m)) initial = Pure.pure (p.run out initial) := by
+  induction p with
+  | pure => rfl
+  | emit frame block _ ih =>
+    simp only [run, Interpreter.lift, LawfulMonad.pure_bind]
+    exact ih () (out.present initial frame block)
+
 end Program
 end Second

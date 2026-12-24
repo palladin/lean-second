@@ -24,6 +24,24 @@ def Block.pcm (b : Block tick) : Bytes ((samplesIn ⟨tick⟩).val * 4) :=
   let bytes := (b.values.map stereoBytes).flatten
   ⟨⟨bytes.toArray⟩, bytes.size_toArray⟩
 
+private theorem Block.pcm_byte (b : Block tick) (i : Fin (samplesIn ⟨tick⟩).val) (j : Fin 4) :
+    b.pcm.get ⟨i.val * 4 + j.val, by omega⟩ = (stereoBytes (b.values.get i)).get j := by
+  change (b.values.map stereoBytes).flatten[i.val * 4 + j.val]'(by omega) = _
+  rw [Vector.getElem_flatten, Vector.getElem_map]
+  have div : (i.val * 4 + j.val) / 4 = i.val := by omega
+  have rem : (i.val * 4 + j.val) % 4 = j.val := by omega
+  simp only [div, rem]
+  rfl
+
+/-- Each pair is left then right, low byte first, preserving both signed bit patterns. -/
+theorem Block.pcm_sample (b : Block tick) (i : Fin (samplesIn ⟨tick⟩).val) :
+    let s := b.values.get i
+    (b.pcm.get ⟨i.val*4, by omega⟩, b.pcm.get ⟨i.val*4+1, by omega⟩,
+     b.pcm.get ⟨i.val*4+2, by omega⟩, b.pcm.get ⟨i.val*4+3, by omega⟩) =
+      (s.left.toUInt16.toUInt8, (s.left.toUInt16 >>> 8).toUInt8,
+       s.right.toUInt16.toUInt8, (s.right.toUInt16 >>> 8).toUInt8) :=
+  Prod.ext (b.pcm_byte i 0) (Prod.ext (b.pcm_byte i 1) (Prod.ext (b.pcm_byte i 2) (b.pcm_byte i 3)))
+
 def pcmBytes (block : Block tick) := block.pcm.data
 
 /-- The counts include only frames accepted by the interpreter. -/
